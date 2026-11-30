@@ -635,27 +635,27 @@ const resolveRepaymentContactFromPan = async (pan) => {
     throw createBadRequest("Enter a valid PAN number");
   }
 
-  // Fetch the raw CRM status directly using PAN (bypassing repayment filters)
+  // 1. FAST PATH: Check local DB first (~2ms). If found, we send OTP instantly without waiting on remote CRM!
+  const localContact = await getRepaymentContactByPan(normalizedPan).catch(() => null);
+  if (localContact) {
+    const localMobile = normalizeMobile(localContact.phone || localContact.mobile);
+    if (/^[6-9]\d{9}$/.test(localMobile)) {
+      return {
+        applicationId: localContact.applicationId || localContact.id,
+        crmApplicationId: localContact.applicationId || "",
+        loanId: localContact.applicationId || "",
+        phone: localMobile,
+        email: localContact.email || "",
+        name: localContact.full_name || "Customer",
+        crmDetails: null,
+      };
+    }
+  }
+
+  // 2. FALLBACK: If not found in local DB (e.g. loan imported directly in CRM), query CRM API
   const crmStatus = await fetchCrmLeadStatusByPan(normalizedPan).catch(() => null);
 
   if (!crmStatus) {
-    // If CRM lookup fails, try local DB as fallback
-    const localContact = await getRepaymentContactByPan(normalizedPan).catch(() => null);
-    if (localContact) {
-      const localMobile = normalizeMobile(localContact.phone || localContact.mobile);
-      if (/^[6-9]\d{9}$/.test(localMobile)) {
-        const crmDetailsFallback = await fetchCrmRepaymentDetails(localMobile).catch(() => null);
-        return {
-          applicationId: localContact.applicationId || localContact.id,
-          crmApplicationId: crmDetailsFallback?.application_id || localContact.applicationId || "",
-          loanId: crmDetailsFallback?.loan_id || localContact.applicationId || "",
-          phone: crmDetailsFallback?.mobile || localMobile,
-          email: crmDetailsFallback?.crm_status?.email || localContact.email || "",
-          name: crmDetailsFallback?.full_name || crmDetailsFallback?.crm_status?.customerName || localContact.full_name || "Customer",
-          crmDetails: crmDetailsFallback,
-        };
-      }
-    }
     const error = new Error("No loan application or active lead found for this PAN");
     error.statusCode = 404;
     throw error;
@@ -673,6 +673,10 @@ const resolveRepaymentContactFromPan = async (pan) => {
     loanId: crmStatus.repayment?.loanId || crmStatus.loanId || "",
     phone: mobile,
     email: crmStatus.email || "",
+    name: crmStatus.customerName || "Customer",
+    crmDetails: crmStatus,
+  };
+};
     name: crmStatus.customerName || "Customer",
     crmDetails: crmStatus,
   };

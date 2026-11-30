@@ -483,7 +483,7 @@ export const getRepaymentContactByPan = async (pan) => {
   await ensureApplicationTable();
 
   const [rows] = await db.execute(
-    `SELECT id, application_id, mobile, email
+    `SELECT id, application_id, mobile, email, full_name
      FROM ${APPLICATION_TABLE}
      WHERE pan_number = ?
      ORDER BY last_activity_at DESC, submit_at DESC, id DESC
@@ -507,6 +507,7 @@ export const getRepaymentContactByPan = async (pan) => {
     applicationId: application.application_id,
     phone: application.mobile || "",
     email: application.email || "",
+    full_name: application.full_name || "Customer",
   };
 };
 
