@@ -251,6 +251,17 @@ app.get("/api/health", (req, res) => {
   res.json({ success: true, status: "ok", version: "v3.1", uptime: process.uptime() });
 });
 
+app.get("/api/debug-version", (req, res) => {
+  res.json({
+    version: "v3.1-fast-otp",
+    pid: process.pid,
+    uptime: process.uptime(),
+    cwd: process.cwd(),
+    node: process.version,
+    env_port: process.env.PORT,
+  });
+});
+
 app.get("/api/health/integrations", (req, res) => {
   const digitapConfigured = Boolean(
     (process.env.DIGITAP_CLIENT_ID || DIGITAP_CLIENT_ID) &&
