@@ -516,6 +516,9 @@ const syncEndpoint = async (endpoint, leadData) => {
       requestUrl = urlObj.toString();
     }
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 4000);
+
     const response = await fetch(requestUrl, {
       method: isGet ? "GET" : "POST",
       headers: {
@@ -526,7 +529,9 @@ const syncEndpoint = async (endpoint, leadData) => {
         } : {}),
       },
       ...(!isGet ? { body: JSON.stringify(payload) } : {}),
+      signal: controller.signal,
     });
+    clearTimeout(timeoutId);
     const data = await readJsonOrText(response);
 
     logger.debug("CRM sync response:", {

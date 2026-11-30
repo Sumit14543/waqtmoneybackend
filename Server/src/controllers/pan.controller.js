@@ -561,6 +561,8 @@ export const verifyPan = async (req, res) => {
 
       if (panApiToken) {
         try {
+          const bifrostController = new AbortController();
+          const bifrostTimeoutId = setTimeout(() => bifrostController.abort(), 8000);
           const apiRes = await fetch(PAN_DETAILS_API_URL, {
             method: "POST",
             headers: {
@@ -573,7 +575,9 @@ export const verifyPan = async (req, res) => {
                 "We confirm and undertake that valid end-user consent has been obtained for fetching PAN DETAILS using PAN NUMBER, and that such consent remains active and unrevoked at the time of this request.",
               Concent: "Y",
             }),
+            signal: bifrostController.signal,
           });
+          clearTimeout(bifrostTimeoutId);
 
           const text = await apiRes.text();
           logger.debug("Bifrost PAN API response received:", {
@@ -621,12 +625,12 @@ export const verifyPan = async (req, res) => {
     // 4. If all failed, return meaningful error to client
     if (!verifiedDetails || !verifiedDetails.fullName) {
       if (digitapAttempt?.ipBlocked) {
-        return res.status(502).json({
+        return res.status(400).json({
           message: "Digitap API IP Not Allowed: Please whitelist server IP in Digitap dashboard.",
         });
       }
 
-      return res.status(502).json({
+      return res.status(400).json({
         message: "PAN verification could not be completed at this time. Please retry after some time.",
       });
     }
