@@ -98,6 +98,14 @@ const ensureApplicationColumns = async () => {
     ["lead_visible", "TINYINT(1) DEFAULT 0"],
     ["completed_at", "DATETIME NULL"],
     ["pan_aadhaar_masked", "VARCHAR(20) NULL"],
+    ["aadhaar_image", "LONGTEXT NULL"],
+    ["aadhaar_data", "LONGTEXT NULL"],
+    ["aadhaar_pdf", "TEXT NULL"],
+    ["aadhaar_xml", "TEXT NULL"],
+    ["father_name", "VARCHAR(120) NULL"],
+    ["gender", "VARCHAR(20) NULL"],
+    ["address", "TEXT NULL"],
+    ["state", "VARCHAR(100) NULL"],
   ];
 
   for (const [name, definition] of columns) {
@@ -492,6 +500,17 @@ const markAadhaarVerified = async (application, details = {}) => {
   const address = details.address || {};
   const city = address.vtc || address.dist || address.po || "";
   const pincode = String(address.pc || address.pincode || "").replace(/\D/g, "").slice(0, 6);
+  const state = address.state || "";
+  const fullAddress = [address.house, address.street, address.landmark, address.loc, address.po, address.dist, address.state, address.pc]
+    .filter(Boolean)
+    .join(", ");
+  const fatherName = String(details.careOf || "").replace(/^(S\/O|D\/O|W\/O|C\/O)[:\s]*/i, "").trim();
+  const gender = details.gender === "M" ? "Male" : details.gender === "F" ? "Female" : (details.gender || "");
+  const image = details.image ? (details.image.startsWith("data:") ? details.image : `data:image/jpeg;base64,${details.image}`) : null;
+  const digilockerFiles = details.digilockerFiles || [];
+  const pdfLink = digilockerFiles.find((f) => /pdf/i.test(f.docType || f.docExtension))?.docLink || null;
+  const xmlLink = digilockerFiles.find((f) => /xml/i.test(f.docType || f.docExtension))?.docLink || null;
+  const rawDataJson = JSON.stringify(details);
 
   await db.execute(
     `UPDATE ${APPLICATION_TABLE}
@@ -501,6 +520,14 @@ const markAadhaarVerified = async (application, details = {}) => {
          dob = COALESCE(dob, ?),
          city = COALESCE(NULLIF(city, ''), ?),
          pincode = COALESCE(NULLIF(pincode, ''), ?),
+         father_name = COALESCE(NULLIF(father_name, ''), ?),
+         gender = COALESCE(NULLIF(gender, ''), ?),
+         address = COALESCE(NULLIF(address, ''), ?),
+         state = COALESCE(NULLIF(state, ''), ?),
+         aadhaar_image = COALESCE(?, aadhaar_image),
+         aadhaar_pdf = COALESCE(?, aadhaar_pdf),
+         aadhaar_xml = COALESCE(?, aadhaar_xml),
+         aadhaar_data = COALESCE(?, aadhaar_data),
          current_step = 'work_details',
          last_activity_at = NOW()
      WHERE id = ?`,
@@ -510,6 +537,14 @@ const markAadhaarVerified = async (application, details = {}) => {
       dob,
       city || null,
       pincode || null,
+      fatherName || null,
+      gender || null,
+      fullAddress || null,
+      state || null,
+      image || null,
+      pdfLink || null,
+      xmlLink || null,
+      rawDataJson || null,
       application.id,
     ]
   );

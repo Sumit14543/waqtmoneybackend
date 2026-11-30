@@ -163,6 +163,14 @@ const buildTestingPayload = (lead) => {
   const incomeReceivedIn = asText(lead.incomeReceivedIn, lead.income_received_in);
   const city = asText(lead.city);
   const pincode = asText(lead.pincode);
+  const fatherName = asText(lead.fatherName, lead.father_name);
+  const gender = asText(lead.gender);
+  const address = asText(lead.address, lead.residential_address);
+  const state = asText(lead.state);
+  const aadhaarImage = asText(lead.aadhaarImage, lead.aadhaar_image, lead.aadhaarPhoto, lead.aadhaar_photo);
+  const aadhaarPdf = asText(lead.aadhaarPdf, lead.aadhaar_pdf);
+  const aadhaarXml = asText(lead.aadhaarXml, lead.aadhaar_xml);
+  const aadhaarData = lead.aadhaar_data || lead.aadhaarData;
   const loanAmount = asNumber(lead.loanAmount, lead.loan_amount, lead.requestedLoanAmount, lead.requested_loan_amount) || 18000;
   const loanPurpose = asText(lead.loanPurpose, lead.loan_purpose);
   const companyName = asText(lead.companyName, lead.company_name);
@@ -249,6 +257,11 @@ const buildTestingPayload = (lead) => {
     mobile,
     email,
     dob,
+    fatherName,
+    father_name: fatherName,
+    gender,
+    address,
+    state,
 
     panNumber,
     pan_number: panNumber,
@@ -270,6 +283,16 @@ const buildTestingPayload = (lead) => {
     aadhar_verification_status: aadhaarVerificationStatus,
     aadhaarUniqueId,
     aadhaar_unique_id: aadhaarUniqueId,
+    aadhaarImage,
+    aadhaar_image: aadhaarImage,
+    aadhaarPhoto: aadhaarImage,
+    aadhaar_photo: aadhaarImage,
+    aadhaarPdf,
+    aadhaar_pdf: aadhaarPdf,
+    aadhaarXml,
+    aadhaar_xml: aadhaarXml,
+    aadhaarData,
+    aadhaar_data: aadhaarData,
     cibilReportUrl,
     cibil_report_url: cibilReportUrl,
 
