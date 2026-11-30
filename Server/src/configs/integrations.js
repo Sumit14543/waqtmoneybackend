@@ -74,6 +74,23 @@ export const DEEPVUE_MOBILE_TO_UAN_API_URL =
 export const PAN_DETAILS_API_URL =
   process.env.PAN_DETAILS_API_URL || `${BIFROST_BASE_URL}/get-pan-details`;
 
+export const DIGITAP_API_URL =
+  process.env.DIGITAP_API_URL || "https://svc.digitap.ai/credit_analytics/v2/cf";
+export const DIGITAP_CLIENT_ID = process.env.DIGITAP_CLIENT_ID || "";
+export const DIGITAP_CLIENT_SECRET = process.env.DIGITAP_CLIENT_SECRET || "";
+export const DIGITAP_DIGILOCKER_GENERATE_URL =
+  process.env.DIGITAP_DIGILOCKER_GENERATE_URL || "https://api.digitap.ai/ent/v1/kyc/generate-url";
+export const DIGITAP_DIGILOCKER_DETAILS_URL =
+  process.env.DIGITAP_DIGILOCKER_DETAILS_URL || "https://api.digitap.ai/ent/v1/kyc/get-digilocker-details";
+export const DIGITAP_DIGILOCKER_REDIRECT_URL =
+  process.env.DIGITAP_DIGILOCKER_REDIRECT_URL || "https://waqtfinance.com/aadhaar-callback";
+export const DIGITAP_TIMEOUT_MS =
+  Number.parseInt(process.env.DIGITAP_TIMEOUT_MS || "90000", 10);
+export const DIGITAP_GST_URL =
+  process.env.DIGITAP_GST_URL || "https://svc.digitap.ai/validation/kyb/v1/gst";
+export const DIGITAP_UDYAM_URL =
+  process.env.DIGITAP_UDYAM_URL || "https://svc.digitap.ai/validation/kyb/v1/udyam_authentication/basic";
+
 export const INDIA_POST_PINCODE_API_URL =
   process.env.INDIA_POST_PINCODE_API_URL || "https://api.postalpincode.in/pincode";
 export const PINCODES_INFO_API_URL =

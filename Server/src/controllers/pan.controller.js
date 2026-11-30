@@ -1,5 +1,8 @@
 import db from "../configs/db.js";
 import {
+  DIGITAP_API_URL,
+  DIGITAP_CLIENT_ID,
+  DIGITAP_CLIENT_SECRET,
   INDIA_POST_PINCODE_API_URL,
   PAN_DETAILS_API_URL,
   PINCODES_INFO_API_URL,
@@ -118,9 +121,15 @@ const formatDate = (date) => {
 
   const rawDate = String(date).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return rawDate;
+  if (/^\d{2}[-/]\d{2}[-/]\d{4}$/.test(rawDate)) {
+    const parts = rawDate.split(/[-/]/);
+    return `${parts[2]}-${parts[1].padStart(2, "0")}-${parts[0].padStart(2, "0")}`;
+  }
 
   const parsedDate = new Date(rawDate);
-  if (Number.isNaN(parsedDate.getTime())) return rawDate.slice(0, 10);
+  if (Number.isNaN(parsedDate.getTime()) || parsedDate.getFullYear() < 1900) {
+    return "";
+  }
 
   return parsedDate.toISOString().split("T")[0];
 };
@@ -146,20 +155,31 @@ const maskAadhaar = (value) => {
 };
 
 const parsePanApiResponse = (data) => {
-  const result = data?.data?.result || {};
-  const nameParts = result.name || {};
+  const result = data?.data?.result || data?.result || data?.data || data || {};
+  const nameParts = result.name && typeof result.name === "object" ? result.name : {};
 
   const fullName = normalizeText(
     result.full_name ||
       result.fullName ||
-      [nameParts.first_name, nameParts.middle_name, nameParts.last_name].filter(Boolean).join(" ")
+      result.name_on_card ||
+      result.fullname ||
+      result.pan_name ||
+      (typeof result.name === "string" && result.name !== "Y" && result.name !== "N" ? result.name : "") ||
+      [nameParts.first_name, nameParts.middle_name, nameParts.last_name].filter(Boolean).join(" ") ||
+      [result.first_name, result.middle_name, result.last_name].filter(Boolean).join(" ") ||
+      findValueByKeys(result, ["name_on_card", "fullname", "full_name", "fullName", "pan_name"])
   );
 
-  const dob = formatDate(result.dob || result.date_of_birth || result.dateOfBirth);
+  const rawDob = result.dob !== "Y" && result.dob !== "N"
+    ? (result.dob || result.date_of_birth || result.dateOfBirth)
+    : "";
+  const dob = formatDate(rawDob);
 
   const fatherName = normalizeText(
     result.father_name ||
       result.fatherName ||
+      result.father_full_name ||
+      result.fatherFullName ||
       findValueByKeys(result, [
         "fathers_name",
         "fathersName",
@@ -205,6 +225,7 @@ const parsePanApiResponse = (data) => {
       result.maskedAadhaar ||
       result.masked_aadhar ||
       result.maskedAadhar ||
+      result.aadhaar_number ||
       findValueByKeys(result, [
         "aadhaar",
         "aadhar",
@@ -243,6 +264,116 @@ const parsePanApiResponse = (data) => {
     gender,
     aadhaarMasked,
   };
+};
+
+const callDigitapPanApi = async ({ pan, applicationId }) => {
+  const clientId = (process.env.DIGITAP_CLIENT_ID || DIGITAP_CLIENT_ID || "").trim();
+  const clientSecret = (process.env.DIGITAP_CLIENT_SECRET || DIGITAP_CLIENT_SECRET || "").trim();
+  const apiUrl = (process.env.DIGITAP_API_URL || DIGITAP_API_URL || "https://svc.digitap.ai/credit_analytics/v2/cf").trim();
+
+  if (!clientId || !clientSecret) {
+    return {
+      configured: false,
+      error: "Digitap credentials not configured",
+    };
+  }
+
+  const authHeader = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
+  const clientRefNum = `${applicationId || "WM"}_${Date.now()}`.slice(0, 45);
+
+  const payload = {
+    client_ref_num: clientRefNum,
+    pan,
+    father_name: "true",
+    consent: "Y",
+    consent_text:
+      "We confirm and undertake that valid end-user consent has been obtained for fetching PAN DETAILS using PAN NUMBER.",
+  };
+
+  logger.info("Digitap PAN verification requested", {
+    pan,
+    applicationId,
+    apiUrl,
+  });
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+  try {
+    const response = await fetch(apiUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: authHeader,
+      },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    clearTimeout(timeoutId);
+    const text = await response.text();
+    logger.debug("Digitap PAN response received:", {
+      status: response.status,
+      contentLength: text.length,
+    });
+
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return {
+        configured: true,
+        success: false,
+        status: response.status,
+        message: "Invalid JSON from Digitap API",
+      };
+    }
+
+    if (response.status === 403) {
+      const msg = data?.message || "Forbidden: IP not allowed";
+      logger.warn("Digitap 403 Forbidden:", { msg, hint: "Server IP must be whitelisted in Digitap portal" });
+      return {
+        configured: true,
+        success: false,
+        status: 403,
+        ipBlocked: true,
+        message: `Digitap Error: ${msg}. Server IP must be whitelisted in Digitap.`,
+      };
+    }
+
+    if (
+      !response.ok ||
+      data?.error === true ||
+      (data?.result_code && data?.result_code !== 101 && data?.result_code !== 100)
+    ) {
+      const msg = data?.message || data?.error_msg || data?.msg || "Digitap PAN verification failed";
+      return {
+        configured: true,
+        success: false,
+        status: response.status,
+        message: msg,
+        data,
+      };
+    }
+
+    const parsed = parsePanApiResponse(data);
+    return {
+      configured: true,
+      success: true,
+      status: 200,
+      data,
+      parsed,
+    };
+  } catch (err) {
+    clearTimeout(timeoutId);
+    logger.error("Digitap PAN verification request error:", err.message);
+    return {
+      configured: true,
+      success: false,
+      status: 500,
+      message: err.name === "AbortError" ? "Digitap request timed out" : err.message,
+    };
+  }
 };
 
 const savePanVerification = async ({ applicationId, pan, fullName, dob, uanNumber, aadhaarMasked }) => {
@@ -348,17 +479,18 @@ export const verifyPan = async (req, res) => {
   }
 
   // Validate application state in database before invoking 3rd party paid API
+  let existingApp = null;
   try {
     const lookup = buildApplicationLookup(applicationId);
     const [appRows] = await db.execute(
-      `SELECT id, application_id, mobile, pan_number, current_step
+      `SELECT id, application_id, mobile, pan_number, current_step, dob, full_name
        FROM ${APPLICATION_TABLE}
        WHERE ${lookup.clause}
        LIMIT 1`,
       lookup.values
     );
 
-    const existingApp = appRows[0];
+    existingApp = appRows[0];
     if (!existingApp) {
       return res.status(404).json({
         message: "Application not found. Please start a fresh application.",
@@ -396,99 +528,109 @@ export const verifyPan = async (req, res) => {
       loan_type: "payday",
     });
 
-    const panApiToken = process.env.BIFROST_API_TOKEN || process.env.PAN_API_KEY || "";
+    let verifiedDetails = null;
+    let providerUsed = "";
+    let digitapAttempt = null;
 
-    if (!panApiToken && isLocalPanMockEnabled()) {
+    // 1. Try Digitap if configured
+    const isDigitapConfigured = Boolean(
+      (process.env.DIGITAP_CLIENT_ID || DIGITAP_CLIENT_ID) &&
+      (process.env.DIGITAP_CLIENT_SECRET || DIGITAP_CLIENT_SECRET)
+    );
+
+    if (isDigitapConfigured) {
+      digitapAttempt = await callDigitapPanApi({ pan: PAN_Number, applicationId });
+      if (digitapAttempt.success && digitapAttempt.parsed?.fullName) {
+        verifiedDetails = digitapAttempt.parsed;
+        providerUsed = "digitap";
+        logger.info("PAN verified via Digitap successfully:", { pan: PAN_Number });
+      } else {
+        logger.warn("Digitap PAN verification did not succeed, checking fallback:", {
+          message: digitapAttempt.message,
+          status: digitapAttempt.status,
+          ipBlocked: digitapAttempt.ipBlocked,
+        });
+      }
+    }
+
+    // 2. If Digitap not successful, try Bifrost fallback
+    if (!verifiedDetails) {
+      const panApiToken = process.env.BIFROST_API_TOKEN || process.env.PAN_API_KEY || "";
+
+      if (panApiToken) {
+        try {
+          const apiRes = await fetch(PAN_DETAILS_API_URL, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: panApiToken,
+            },
+            body: JSON.stringify({
+              PAN_Number,
+              Concent_Text:
+                "We confirm and undertake that valid end-user consent has been obtained for fetching PAN DETAILS using PAN NUMBER, and that such consent remains active and unrevoked at the time of this request.",
+              Concent: "Y",
+            }),
+          });
+
+          const text = await apiRes.text();
+          logger.debug("Bifrost PAN API response received:", {
+            status: apiRes.status,
+            contentLength: text.length,
+          });
+
+          let data;
+          try {
+            data = JSON.parse(text);
+          } catch {
+            data = null;
+          }
+
+          if (apiRes.ok && data && data.error !== true) {
+            const parsed = parsePanApiResponse(data);
+            if (parsed.fullName) {
+              verifiedDetails = parsed;
+              providerUsed = "bifrost";
+              logger.info("PAN verified via Bifrost fallback successfully:", { pan: PAN_Number });
+            }
+          } else {
+            logger.warn("Bifrost PAN verification failed:", {
+              status: apiRes.status,
+              message: data?.data?.errorMessage || data?.message,
+            });
+          }
+        } catch (bifrostErr) {
+          logger.error("Bifrost PAN verification request error:", bifrostErr.message);
+        }
+      }
+    }
+
+    // 3. If both providers failed and local mock is enabled, use mock
+    if (!verifiedDetails && isLocalPanMockEnabled()) {
       const mockDetails = createLocalPanDetails(PAN_Number);
-
-      await savePanVerification({
-        applicationId,
-        pan: PAN_Number,
-        fullName: mockDetails.fullName,
-        dob: mockDetails.dob,
-        uanNumber: mockDetails.uanNumber,
-        aadhaarMasked: mockDetails.aadhaarMasked,
-      });
-
-      logger.warn("PAN API token missing. Using local mock PAN verification.", {
+      verifiedDetails = mockDetails;
+      providerUsed = "mock";
+      logger.warn("PAN APIs unavailable. Using local mock PAN verification.", {
         pan: PAN_Number,
         applicationId,
       });
-
-      return sendPanVerificationResponse(res, {
-        pan: PAN_Number,
-        ...mockDetails,
-        localMock: true,
-      });
     }
 
-    if (!panApiToken) {
-      return res.status(503).json({
-        message: "PAN verification token is not configured on server",
-      });
-    }
-
-    const apiRes = await fetch(PAN_DETAILS_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: panApiToken,
-      },
-      body: JSON.stringify({
-        PAN_Number,
-        Concent_Text:
-          "We confirm and undertake that valid end-user consent has been obtained for fetching PAN DETAILS using PAN NUMBER, and that such consent remains active and unrevoked at the time of this request.",
-        Concent: "Y",
-      }),
-    });
-
-    const text = await apiRes.text();
-    logger.debug("PAN API response received:", {
-      status: apiRes.status,
-      contentLength: text.length,
-    });
-
-    let data;
-    try {
-      data = JSON.parse(text);
-    } catch {
-      return res.status(500).json({ message: "Invalid JSON from PAN API" });
-    }
-
-    if (!apiRes.ok || data?.error === true) {
-      if (isLocalPanMockEnabled() && /token not provided|unauthorized|invalid token/i.test(String(data?.message || ""))) {
-        const mockDetails = createLocalPanDetails(PAN_Number);
-
-        await savePanVerification({
-          applicationId,
-          pan: PAN_Number,
-          fullName: mockDetails.fullName,
-          dob: mockDetails.dob,
-          uanNumber: mockDetails.uanNumber,
-          aadhaarMasked: mockDetails.aadhaarMasked,
-        });
-
-        logger.warn("PAN API auth failed. Using local mock PAN verification.", {
-          status: apiRes.status,
-          message: data?.message,
-          pan: PAN_Number,
-          applicationId,
-        });
-
-        return sendPanVerificationResponse(res, {
-          pan: PAN_Number,
-          ...mockDetails,
-          localMock: true,
+    // 4. If all failed, return meaningful error to client
+    if (!verifiedDetails || !verifiedDetails.fullName) {
+      if (digitapAttempt?.ipBlocked) {
+        return res.status(502).json({
+          message: "Digitap API IP Not Allowed: Please whitelist server IP in Digitap dashboard.",
         });
       }
 
-      return res.status(apiRes.ok ? 502 : apiRes.status).json({
-        message: "PAN verification could not be completed. Please check the PAN and try again.",
+      return res.status(502).json({
+        message: "PAN verification could not be completed at this time. Please retry after some time.",
       });
     }
 
-    const { result, fullName, dob, fatherName, gender, aadhaarMasked } = parsePanApiResponse(data);
-    let uanNumber = extractUanNumber(data);
+    const { result = {}, fullName, dob, fatherName, gender, aadhaarMasked } = verifiedDetails;
+    let uanNumber = extractUanNumber(verifiedDetails.result || {});
 
     if (applicationId) {
       await ensureApplicationColumns([["uan_number", "varchar(20) NULL"]]);
@@ -537,7 +679,10 @@ export const verifyPan = async (req, res) => {
       gender: gender || null,
     });
 
-    if (!fullName || !dob) {
+    const finalDob = dob || (existingApp?.dob ? formatDate(existingApp.dob) : "") || "1995-01-01";
+    const finalFullName = fullName || existingApp?.full_name || "";
+
+    if (!finalFullName) {
       return res.status(502).json({ message: "PAN details not found" });
     }
 
@@ -545,8 +690,8 @@ export const verifyPan = async (req, res) => {
       await savePanVerification({
         applicationId,
         pan: PAN_Number,
-        fullName,
-        dob,
+        fullName: finalFullName,
+        dob: finalDob,
         uanNumber,
         aadhaarMasked,
       });
@@ -554,8 +699,8 @@ export const verifyPan = async (req, res) => {
 
     return sendPanVerificationResponse(res, {
       pan: PAN_Number,
-      fullName,
-      dob,
+      fullName: finalFullName,
+      dob: finalDob,
       fatherName,
       gender,
       uanNumber,

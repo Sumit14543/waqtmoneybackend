@@ -117,7 +117,13 @@ if (isProduction) {
 const rateLimitBuckets = new Map();
 const createRateLimiter = ({ name = "rl", windowMs, max, message }) => (req, res, next) => {
   const now = Date.now();
-  const identity = req.ip || req.socket?.remoteAddress || "unknown";
+  const identity =
+    req.headers["cf-connecting-ip"] ||
+    req.headers["x-real-ip"] ||
+    req.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
+    req.ip ||
+    req.socket?.remoteAddress ||
+    "unknown";
   // Normalize path: strip optional /api prefix and trailing slashes so /api/foo and /foo share the same bucket
   const cleanPath = (req.baseUrl + req.path)
     .replace(/^\/api\b/, "")
@@ -167,7 +173,7 @@ const generalLimiter = createRateLimiter({
 const sensitiveLimiter = createRateLimiter({
   name: "sensitive",
   windowMs: 15 * 60 * 1000,
-  max: isProduction ? 5 : 200,
+  max: isProduction ? 30 : 200,
   message: "Too many verification attempts. Please try again after a few minutes.",
 });
 const paymentLimiter = createRateLimiter({
@@ -328,7 +334,15 @@ app.use(["/api/otp", "/otp"], otpRoutes);
 app.use(["/api/auth", "/auth"], authRoutes);
 app.use(["/api/pan", "/pan"], panRoutes);
 app.use(["/api/aadhaar", "/aadhaar"], aadhaarRoutes);
-app.use(["/api/react-aadhaar", "/react-aadhaar"], reactAadhaarRoutes);
+app.use(
+  [
+    "/api/react-aadhaar",
+    "/react-aadhaar",
+    "/aadhaar-callback",
+    "/api/aadhaar-callback",
+  ],
+  reactAadhaarRoutes,
+);
 app.use(["/api/location", "/location"], locationRoutes);
 app.use(["/api/admin", "/admin"], adminRoutes);
 app.use(["/api/blogs", "/blogs", "/api/blog", "/blog"], blogRoutes);

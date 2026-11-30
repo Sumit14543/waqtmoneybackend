@@ -2,6 +2,11 @@ import crypto from "crypto";
 import db from "../configs/db.js";
 import {
   BIFROST_BASE_URL,
+  DIGITAP_CLIENT_ID,
+  DIGITAP_CLIENT_SECRET,
+  DIGITAP_DIGILOCKER_DETAILS_URL,
+  DIGITAP_DIGILOCKER_GENERATE_URL,
+  DIGITAP_TIMEOUT_MS,
   LOCAL_API_PUBLIC_BASE_URL,
   LOCAL_WEB_ORIGINS,
 } from "../configs/integrations.js";
@@ -240,8 +245,140 @@ const normalizeAadhaarMask = (value, aadhaar) => {
 
 const normalizeDob = (value) => {
   const raw = String(value || "").trim();
-  const match = raw.match(/^(\d{2})-(\d{2})-(\d{4})$/);
-  return match ? `${match[3]}-${match[2]}-${match[1]}` : null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  const matchDash = raw.match(/^(\d{2})-(\d{2})-(\d{4})$/);
+  if (matchDash) return `${matchDash[3]}-${matchDash[2]}-${matchDash[1]}`;
+  const matchSlash = raw.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (matchSlash) return `${matchSlash[3]}-${matchSlash[2]}-${matchSlash[1]}`;
+  return null;
+};
+
+const callDigitapDigilockerStart = async ({ referenceId }) => {
+  const clientId = (process.env.DIGITAP_CLIENT_ID || DIGITAP_CLIENT_ID || "").trim();
+  const clientSecret = (process.env.DIGITAP_CLIENT_SECRET || DIGITAP_CLIENT_SECRET || "").trim();
+  const generateUrl = (
+    process.env.DIGITAP_DIGILOCKER_GENERATE_URL ||
+    DIGITAP_DIGILOCKER_GENERATE_URL ||
+    "https://api.digitap.ai/ent/v1/kyc/generate-url"
+  ).trim();
+
+  if (!clientId || !clientSecret) {
+    return { configured: false, error: "Digitap credentials not configured" };
+  }
+
+  const authHeader = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
+  const controller = new AbortController();
+  const timeoutMs = Number.parseInt(process.env.DIGITAP_TIMEOUT_MS || "20000", 10);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    logger.info("Digitap DigiLocker generate-url requested:", { referenceId, generateUrl });
+    const res = await fetch(generateUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: authHeader,
+      },
+      body: JSON.stringify({ uid: String(referenceId) }),
+      signal: controller.signal,
+    });
+
+    clearTimeout(timeoutId);
+    const text = await res.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return { configured: true, success: false, message: "Invalid JSON from Digitap DigiLocker API" };
+    }
+
+    if (!res.ok || String(data?.code) !== "200") {
+      const msg = data?.msg || data?.error || data?.message || "Digitap generate-url failed";
+      logger.warn("Digitap generate-url failed:", { status: res.status, msg });
+      return { configured: true, success: false, status: res.status, message: msg, data };
+    }
+
+    const model = data.model || {};
+    const authorizationUrl = model.url || model.kycUrl || "";
+    const transactionId = String(model.transactionId || "");
+
+    if (!authorizationUrl || !transactionId) {
+      return { configured: true, success: false, message: "Digitap did not return KYC URL or transaction ID" };
+    }
+
+    return {
+      configured: true,
+      success: true,
+      uniqueId: transactionId,
+      authorizationUrl,
+      transactionId,
+      raw: data,
+    };
+  } catch (err) {
+    clearTimeout(timeoutId);
+    logger.error("Digitap DigiLocker start error:", err.message);
+    return {
+      configured: true,
+      success: false,
+      message: err.name === "AbortError" ? "Digitap request timed out" : err.message,
+    };
+  }
+};
+
+const fetchDigitapDigilockerDetails = async (transactionId) => {
+  const clientId = (process.env.DIGITAP_CLIENT_ID || DIGITAP_CLIENT_ID || "").trim();
+  const clientSecret = (process.env.DIGITAP_CLIENT_SECRET || DIGITAP_CLIENT_SECRET || "").trim();
+  const detailsUrl = (
+    process.env.DIGITAP_DIGILOCKER_DETAILS_URL ||
+    DIGITAP_DIGILOCKER_DETAILS_URL ||
+    "https://api.digitap.ai/ent/v1/kyc/get-digilocker-details"
+  ).trim();
+
+  if (!clientId || !clientSecret || !transactionId) {
+    return null;
+  }
+
+  const authHeader = `Basic ${Buffer.from(`${clientId}:${clientSecret}`).toString("base64")}`;
+  const controller = new AbortController();
+  const timeoutMs = Number.parseInt(process.env.DIGITAP_TIMEOUT_MS || "20000", 10);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+
+  try {
+    logger.info("Digitap get-digilocker-details requested:", { transactionId, detailsUrl });
+    const res = await fetch(detailsUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: authHeader,
+      },
+      body: JSON.stringify({ transactionId: String(transactionId) }),
+      signal: controller.signal,
+    });
+
+    clearTimeout(timeoutId);
+    const text = await res.text();
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return null;
+    }
+
+    if (!res.ok || String(data?.code) !== "200") {
+      logger.warn("Digitap get-digilocker-details returned non-200:", {
+        status: res.status,
+        code: data?.code,
+        msg: data?.msg,
+      });
+      return null;
+    }
+
+    return data?.model || data?.data || data?.result || data;
+  } catch (err) {
+    clearTimeout(timeoutId);
+    logger.error("Digitap DigiLocker details request error:", err.message);
+    return null;
+  }
 };
 
 const getCallbackIdentifier = (query, keys) => {
@@ -291,6 +428,33 @@ const fetchBifrostAadhaarData = async (ids) => {
   }
 
   throw lastError || new Error("Bifrost Aadhaar data id not found");
+};
+
+const fetchUnifiedAadhaarData = async (ids) => {
+  const candidates = [...new Set(ids.map((id) => String(id || "").trim()).filter(Boolean))];
+
+  // 1. Try Digitap get-digilocker-details if configured
+  for (const id of candidates) {
+    try {
+      const digitapDetails = await fetchDigitapDigilockerDetails(id);
+      if (digitapDetails) {
+        logger.info("Aadhaar details fetched from Digitap successfully:", { id });
+        return digitapDetails;
+      }
+    } catch (err) {
+      logger.warn("Digitap Aadhaar details attempt failed:", { id, error: err.message });
+    }
+  }
+
+  // 2. Try Bifrost fallback
+  try {
+    const bifrostRes = await fetchBifrostAadhaarData(candidates);
+    return bifrostRes?.data || bifrostRes;
+  } catch (bifrostErr) {
+    logger.warn("Bifrost Aadhaar data attempt failed:", bifrostErr.message);
+  }
+
+  return null;
 };
 
 const markAadhaarVerified = async (application, details = {}) => {
@@ -419,21 +583,53 @@ export const startReactAadhaarVerification = async (req, res, next) => {
     const referenceId = `${application.application_id || applicationId}-${Date.now()}`
       .replace(/[^\w.@-]/g, "")
       .slice(0, 120);
-    const startUrl = getBifrostEndpointUrl(
-      BIFROST_AADHAAR_START_ENDPOINT,
-      process.env.BIFROST_AADHAAR_START_URL
+
+    let uniqueId = "";
+    let authorizationUrl = "";
+    let provider = "";
+
+    // 1. Try Digitap DigiLocker first if configured
+    const isDigitapConfigured = Boolean(
+      (process.env.DIGITAP_CLIENT_ID || DIGITAP_CLIENT_ID) &&
+      (process.env.DIGITAP_CLIENT_SECRET || DIGITAP_CLIENT_SECRET) &&
+      (process.env.DIGITAP_DIGILOCKER_GENERATE_URL || DIGITAP_DIGILOCKER_GENERATE_URL)
     );
-    const verification = await callBifrostUrl(
-      startUrl,
-      {
-        referenceId,
-      },
-      "Bifrost Aadhaar verification"
-    );
-    const { uniqueId, authorizationUrl } = parseBifrostStartResponse(verification);
+
+    if (isDigitapConfigured) {
+      const digitapStart = await callDigitapDigilockerStart({ referenceId });
+      if (digitapStart.success && digitapStart.authorizationUrl) {
+        uniqueId = digitapStart.uniqueId;
+        authorizationUrl = digitapStart.authorizationUrl;
+        provider = "digitap";
+        logger.info("Digitap DigiLocker session started successfully:", { referenceId, uniqueId });
+      } else {
+        logger.warn("Digitap DigiLocker start failed, checking Bifrost fallback:", digitapStart.message);
+      }
+    }
+
+    // 2. If Digitap not successful, try Bifrost fallback
+    if (!authorizationUrl) {
+      const startUrl = getBifrostEndpointUrl(
+        BIFROST_AADHAAR_START_ENDPOINT,
+        process.env.BIFROST_AADHAAR_START_URL
+      );
+      try {
+        const verification = await callBifrostUrl(
+          startUrl,
+          { referenceId },
+          "Bifrost Aadhaar verification"
+        );
+        const parsed = parseBifrostStartResponse(verification);
+        uniqueId = parsed.uniqueId;
+        authorizationUrl = parsed.authorizationUrl;
+        provider = "bifrost";
+      } catch (bifrostErr) {
+        logger.error("Bifrost Aadhaar start error:", bifrostErr.message);
+      }
+    }
 
     if (!uniqueId || !authorizationUrl) {
-      throwBifrostError(verification, "Bifrost did not return an Aadhaar verification URL");
+      throw badRequest("Aadhaar verification service is temporarily unavailable. Please retry shortly.");
     }
 
     await db.execute(
@@ -453,6 +649,7 @@ export const startReactAadhaarVerification = async (req, res, next) => {
         aadhaarMasked: masked,
         uniqueId,
         referenceId,
+        provider,
         callbackUrl: getBifrostCallbackUrl(req),
         authorizationUrl,
       },
@@ -534,13 +731,16 @@ export const handleReactAadhaarCallback = async (req, res) => {
       return res.redirect(`${CLIENT_BASE_URL}${getFailureRedirectPath(req)}?aadhaar=expired`);
     }
 
-    const detailsResponse = await fetchBifrostAadhaarData([
+    const details = await fetchUnifiedAadhaarData([
       application.aadhaar_unique_id,
       uniqueId,
       referenceId,
       application.aadhaar_reference_id,
     ]);
-    const details = detailsResponse?.data || detailsResponse;
+
+    if (!details) {
+      return redirectAadhaarFailure(req, res, "aadhaar_data_not_found");
+    }
 
     await markAadhaarVerified(application, details);
 
@@ -592,11 +792,15 @@ export const completeReactAadhaarVerification = async (req, res, next) => {
       throw badRequest("Aadhaar verification session not found");
     }
 
-    const detailsResponse = await fetchBifrostAadhaarData([
+    const details = await fetchUnifiedAadhaarData([
       application.aadhaar_unique_id,
       application.aadhaar_reference_id,
     ]);
-    const details = detailsResponse?.data || detailsResponse;
+
+    if (!details) {
+      throw badRequest("Aadhaar details could not be retrieved from provider");
+    }
+
     const masked = await markAadhaarVerified(application, details);
     return res.json({
       success: true,

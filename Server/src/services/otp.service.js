@@ -279,10 +279,18 @@ export const sendOTPService = async ({ phone, email }) => {
   }
 
   if (email && isSmtpConfigured()) {
-    deliveryTasks.push({
-      channel: "Email",
-      send: () => sendEmailOtp(email, otp),
-    });
+    // If WhatsApp is also active, dispatch email in background so user doesn't wait 40+ seconds on SMTP retries
+    if (phone && getWhatsAppAuthKey()) {
+      sendEmailOtp(email, otp)
+        .then(() => logger.info("Background Email OTP delivered"))
+        .catch((err) => logger.warn("Background Email OTP delivery failed:", err.message));
+      channels.push("Email");
+    } else {
+      deliveryTasks.push({
+        channel: "Email",
+        send: () => sendEmailOtp(email, otp),
+      });
+    }
   } else if (email && !isSmtpConfigured()) {
     logger.warn("Email OTP skipped: SMTP not configured");
   }

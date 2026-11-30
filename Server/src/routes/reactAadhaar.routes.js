@@ -14,5 +14,7 @@ router.post("/complete", requireApplicationSession, completeReactAadhaarVerifica
 router.post("/skip", requireApplicationSession, skipReactAadhaarVerification);
 router.get("/callback", handleReactAadhaarCallback);
 router.post("/callback", handleReactAadhaarCallback);
+router.get("/", handleReactAadhaarCallback);
+router.post("/", handleReactAadhaarCallback);
 
 export default router;
