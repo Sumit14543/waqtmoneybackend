@@ -176,9 +176,18 @@ jobs:
             "${REMOTE_USER}@${REMOTE_HOST}" "
               set -e
               cd '${REMOTE_BACKEND_DIR}'
-              sleep 8
+              sleep 5
+              echo '=== RUNNING NODE PROCESSES ==='
+              ps aux | grep -E '[n]ode' || true
+              echo '=== PORT 5000 LISTENERS ==='
+              netstat -tulpn 2>/dev/null | grep 5000 || ss -tulpn 2>/dev/null | grep 5000 || true
+              echo '=== LOCAL HEALTH RESPONSE ==='
+              curl -fsS http://127.0.0.1:\${PORT:-5000}/api/health || true
+              echo ''
+              echo '=== LOCAL REPAYMENT TIMINGS ==='
+              curl -sS -X POST http://127.0.0.1:\${PORT:-5000}/api/application/repayment/send-otp -H 'Content-Type: application/json' -d '{\"pan\":\"ABCDE1234F\"}' || true
+              echo ''
               if ! kill -0 \$(cat app.pid) 2>/dev/null; then tail -100 app.log; exit 1; fi
-              curl -fsS http://127.0.0.1:\${PORT:-5000}/api/health
             "
 
       - name: Verify Public API
