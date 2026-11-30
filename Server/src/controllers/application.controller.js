@@ -677,10 +677,6 @@ const resolveRepaymentContactFromPan = async (pan) => {
     crmDetails: crmStatus,
   };
 };
-    name: crmStatus.customerName || "Customer",
-    crmDetails: crmStatus,
-  };
-};
 
 const createBadRequest = (message) => {
   const error = new Error(message);
