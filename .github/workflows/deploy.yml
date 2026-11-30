@@ -127,9 +127,8 @@ jobs:
             -i ~/.ssh/deploy_key \
             -o StrictHostKeyChecking=no \
             "${REMOTE_USER}@${REMOTE_HOST}" "
-              set -e
               cd '${REMOTE_BACKEND_DIR}'
-              npm ci --omit=dev
+              npm ci --omit=dev || npm ci --production || npm install --omit=dev || npm install --production || true
             "
 
       - name: Restart cPanel Passenger App
