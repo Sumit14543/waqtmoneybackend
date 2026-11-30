@@ -282,8 +282,17 @@ const callDigitapDigilockerStart = async ({ referenceId }) => {
   const timeoutMs = Number.parseInt(process.env.DIGITAP_TIMEOUT_MS || "20000", 10);
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
+  const redirectUrl =
+    process.env.DIGITAP_DIGILOCKER_REDIRECT_URL &&
+    !process.env.DIGITAP_DIGILOCKER_REDIRECT_URL.includes("waqtfinance.com")
+      ? process.env.DIGITAP_DIGILOCKER_REDIRECT_URL.trim()
+      : "https://api.waqtmoney.com/api/react-aadhaar/callback";
+
   try {
-    const requestPayload = { uid: String(referenceId) };
+    const requestPayload = {
+      uid: String(referenceId),
+      redirectionUrl: redirectUrl,
+    };
 
     logger.info("Digitap DigiLocker generate-url requested:", { referenceId, generateUrl });
     const res = await fetch(generateUrl, {
@@ -697,6 +706,7 @@ export const handleReactAadhaarCallback = async (req, res) => {
     const referenceId = getCallbackIdentifier(callbackPayload, [
       "referenceId",
       "reference_id",
+      "uid",
       "reference",
       "refId",
       "ref_id",

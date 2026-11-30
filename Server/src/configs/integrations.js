@@ -84,7 +84,10 @@ export const DIGITAP_DIGILOCKER_GENERATE_URL =
 export const DIGITAP_DIGILOCKER_DETAILS_URL =
   process.env.DIGITAP_DIGILOCKER_DETAILS_URL || "https://api.digitap.ai/ent/v1/kyc/get-digilocker-details";
 export const DIGITAP_DIGILOCKER_REDIRECT_URL =
-  process.env.DIGITAP_DIGILOCKER_REDIRECT_URL || "https://api.waqtmoney.com/api/react-aadhaar/callback";
+  process.env.DIGITAP_DIGILOCKER_REDIRECT_URL &&
+  !process.env.DIGITAP_DIGILOCKER_REDIRECT_URL.includes("waqtfinance.com")
+    ? process.env.DIGITAP_DIGILOCKER_REDIRECT_URL.trim()
+    : "https://api.waqtmoney.com/api/react-aadhaar/callback";
 export const DIGITAP_TIMEOUT_MS =
   Number.parseInt(process.env.DIGITAP_TIMEOUT_MS || "90000", 10);
 export const DIGITAP_GST_URL =
