@@ -22,6 +22,9 @@ const normalizePhone = (phone) => {
 
 const getWhatsAppAuthKey = () =>
   (
+    process.env.AUTHKEY_OTP_AUTH_KEY ||
+    process.env.AUTHKEY_AUTH_KEY ||
+    process.env.AUTHKEY_OTP_KEY ||
     process.env.AUTH_KEY ||
     process.env.AUTHKEY ||
     process.env.AUTHKEY_API_KEY ||
