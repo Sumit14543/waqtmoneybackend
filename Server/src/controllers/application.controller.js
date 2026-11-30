@@ -1236,7 +1236,6 @@ export const sendRepaymentOtp = async (req, res, next) => {
         loanId,
         mobile: contact.phone,
         maskedPhone: maskPhone(contact.phone),
-        maskedEmail: maskEmail(contact.email),
         delivery: otpResult.delivery,
         channels: otpResult.channels,
         ttl: otpResult.ttl,

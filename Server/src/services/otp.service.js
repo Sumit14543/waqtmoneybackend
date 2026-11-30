@@ -281,20 +281,14 @@ export const sendOTPService = async ({ phone, email }) => {
     });
   }
 
-  if (email && isSmtpConfigured()) {
-    // If phone is also available, dispatch email in background so user doesn't wait on SMTP retries
-    if (phone) {
-      sendEmailOtp(email, otp)
-        .then(() => logger.info("Background Email OTP delivered"))
-        .catch((err) => logger.warn("Background Email OTP delivery failed:", err.message));
-      channels.push("Email");
-    } else {
-      deliveryTasks.push({
-        channel: "Email",
-        send: () => sendEmailOtp(email, otp),
-      });
-    }
-  } else if (email && !isSmtpConfigured()) {
+  // Only attempt email OTP if phone is NOT available (e.g. email-only admin login).
+  // When phone is available, OTP is delivered exclusively via WhatsApp as requested.
+  if (!phone && email && isSmtpConfigured()) {
+    deliveryTasks.push({
+      channel: "Email",
+      send: () => sendEmailOtp(email, otp),
+    });
+  } else if (!phone && email && !isSmtpConfigured()) {
     logger.warn("Email OTP skipped: SMTP not configured");
   }
 
