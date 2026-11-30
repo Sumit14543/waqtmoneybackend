@@ -7,7 +7,7 @@ Options -Indexes
   RewriteRule ^\.well-known/ - [L]
 
   # Forward the public API, including provider callbacks, to the Node process.
-  RewriteRule ^(.*)$ http://127.0.0.1:5000/$1 [P,L,NE]
+  RewriteRule ^(.*)$ http://127.0.0.1:5001/$1 [P,L,NE]
 </IfModule>
 
 <IfModule mod_authz_core.c>
