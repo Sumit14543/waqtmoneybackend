@@ -283,18 +283,9 @@ const callDigitapDigilockerStart = async ({ referenceId }) => {
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    const redirectUrl = (
-      process.env.DIGITAP_DIGILOCKER_REDIRECT_URL ||
-      DIGITAP_DIGILOCKER_REDIRECT_URL ||
-      "https://api.waqtmoney.com/api/react-aadhaar/callback"
-    ).trim();
-
     const requestPayload = { uid: String(referenceId) };
-    if (redirectUrl) {
-      requestPayload.redirect_url = redirectUrl;
-    }
 
-    logger.info("Digitap DigiLocker generate-url requested:", { referenceId, generateUrl, redirectUrl });
+    logger.info("Digitap DigiLocker generate-url requested:", { referenceId, generateUrl });
     const res = await fetch(generateUrl, {
       method: "POST",
       headers: {
