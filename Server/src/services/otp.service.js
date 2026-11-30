@@ -8,8 +8,8 @@ const OTP_TTL_MS = 60 * 1000;
 const MAX_ACTIVE_OTPS_PER_KEY = 5;
 const MAX_ATTEMPTS = 5;
 const BLOCK_DURATION_MS = 15 * 60 * 1000;
-const MAIL_TIMEOUT_MS = Number.parseInt(process.env.OTP_MAIL_TIMEOUT_MS || "15000", 10);
-const WHATSAPP_TIMEOUT_MS = Number.parseInt(process.env.OTP_WHATSAPP_TIMEOUT_MS || "8000", 10);
+const MAIL_TIMEOUT_MS = Number.parseInt(process.env.OTP_MAIL_TIMEOUT_MS || "4000", 10);
+const WHATSAPP_TIMEOUT_MS = Number.parseInt(process.env.OTP_WHATSAPP_TIMEOUT_MS || "5000", 10);
 
 const normalizeEmail = (email) => String(email || "").trim().toLowerCase();
 const normalizePhone = (phone) => {
@@ -279,8 +279,8 @@ export const sendOTPService = async ({ phone, email }) => {
   }
 
   if (email && isSmtpConfigured()) {
-    // If WhatsApp is also active, dispatch email in background so user doesn't wait 40+ seconds on SMTP retries
-    if (phone && getWhatsAppAuthKey()) {
+    // If phone is also available, dispatch email in background so user doesn't wait on SMTP retries
+    if (phone) {
       sendEmailOtp(email, otp)
         .then(() => logger.info("Background Email OTP delivered"))
         .catch((err) => logger.warn("Background Email OTP delivery failed:", err.message));

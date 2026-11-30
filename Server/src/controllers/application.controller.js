@@ -1207,19 +1207,29 @@ const getCashfreeOrder = async (orderId) => {
 };
 
 export const sendRepaymentOtp = async (req, res, next) => {
+  const startTime = Date.now();
   try {
+    const t0 = Date.now();
     const contact = req.body.pan
       ? await resolveRepaymentContactFromPan(req.body.pan)
       : await resolveRepaymentContactFromCRM(req.body);
+    const resolveTime = Date.now() - t0;
+
+    const t1 = Date.now();
     const loanId = contact.loanId;
     const otpResult = await sendOTPService({
       phone: contact.phone,
       email: contact.email,
     });
+    const otpTime = Date.now() - t1;
+    const totalTime = Date.now() - startTime;
+
+    logger.info("sendRepaymentOtp timings:", { resolveTime, otpTime, totalTime });
 
     res.status(200).json({
       success: true,
       message: "OTP sent",
+      timing: { resolveTime, otpTime, totalTime },
       data: {
         applicationId: contact.applicationId,
         crmApplicationId: contact.crmApplicationId,

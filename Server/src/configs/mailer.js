@@ -40,32 +40,26 @@ const createTransporterForPort = (port) => {
     ...(smtpAddressFamily === 4 || smtpAddressFamily === 6
       ? { family: smtpAddressFamily }
       : {}),
-    connectionTimeout: 5000,
-    greetingTimeout: 5000,
-    socketTimeout: 8000,
+    connectionTimeout: 3000,
+    greetingTimeout: 3000,
+    socketTimeout: 4000,
   });
 };
 
 const defaultTransporter = createTransporterForPort(primaryPort);
 
 export const sendMailWithFallback = async (mailOptions) => {
-  const candidatePorts = [...new Set([primaryPort, 465, 587, 25])];
-  let lastError = null;
-
-  for (const port of candidatePorts) {
-    try {
-      const transporter = (port === primaryPort) ? defaultTransporter : createTransporterForPort(port);
-      const info = await transporter.sendMail(mailOptions);
-      if (info && (info.accepted?.length > 0 || info.messageId)) {
-        return info;
-      }
-    } catch (err) {
-      lastError = err;
-      console.warn(`[SMTP Attempt Failed on Port ${port}]:`, err.message);
+  try {
+    const info = await defaultTransporter.sendMail(mailOptions);
+    if (info && (info.accepted?.length > 0 || info.messageId)) {
+      return info;
     }
+  } catch (err) {
+    console.warn(`[SMTP Attempt Failed on Port ${primaryPort}]:`, err.message);
+    throw err;
   }
 
-  throw lastError || new Error("All SMTP ports (465, 587, 25) failed to deliver email");
+  throw new Error(`SMTP port ${primaryPort} failed to deliver email`);
 };
 
 export default defaultTransporter;
