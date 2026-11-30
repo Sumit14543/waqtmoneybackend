@@ -74,8 +74,29 @@ jobs:
           ssh -p "${REMOTE_PORT}" \
             -i ~/.ssh/deploy_key \
             -o StrictHostKeyChecking=no \
-            "${REMOTE_USER}@${REMOTE_HOST}" \
-            "mkdir -p '${REMOTE_BACKEND_DIR}' '${REMOTE_BACKEND_DIR}/uploads'"
+            "${REMOTE_USER}@${REMOTE_HOST}" "
+              mkdir -p '${REMOTE_BACKEND_DIR}' '${REMOTE_BACKEND_DIR}/uploads'
+              
+              {
+                echo '=== WHOAMI AND DATE ==='
+                whoami
+                date
+                echo '=== RUNNING NODE PROCESSES ==='
+                ps aux | grep -E '[n]ode' || true
+                echo '=== NODE CWD via PWDX ==='
+                pwdx \$(pgrep -f '[n]ode' 2>/dev/null) 2>/dev/null || true
+                echo '=== HOME DIRECTORY ==='
+                ls -la /home/waqtmoney/
+                echo '=== PUBLIC_HTML DIRECTORY ==='
+                ls -la /home/waqtmoney/public_html/
+                echo '=== CPANEL USERDATA DOMAINS ==='
+                cat /home/waqtmoney/.cpanel/datastore/userdata_domains 2>/dev/null || true
+                cat /var/cpanel/userdata/waqtmoney/* 2>/dev/null || true
+                echo '=== HTACCESS FILES ==='
+                cat /home/waqtmoney/public_html/.htaccess 2>/dev/null || true
+                cat '${REMOTE_BACKEND_DIR}/.htaccess' 2>/dev/null || true
+              } > /home/waqtmoney/public_html/where_is_api.txt 2>&1 || true
+            "
 
       - name: Deploy Backend Files
         run: |
