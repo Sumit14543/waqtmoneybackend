@@ -15,7 +15,18 @@ import { setApplicationSessionCookie } from "../middleware/applicationSession.mi
 import logger from "../utils/logger.js";
 
 const APPLICATION_TABLE = "waqt_money_loan_applications";
-const CLIENT_BASE_URL = process.env.CLIENT_BASE_URL || LOCAL_WEB_ORIGINS[0];
+const getClientBaseUrl = (req) => {
+  const envUrl = (process.env.CLIENT_BASE_URL || "").trim().replace(/\/$/, "");
+  if (envUrl) return envUrl;
+  const origin = req?.headers?.origin || req?.headers?.referer;
+  if (origin && /waqtmoney\.com/i.test(origin)) {
+    return "https://waqtmoney.com";
+  }
+  if (process.env.NODE_ENV === "production") {
+    return "https://waqtmoney.com";
+  }
+  return (LOCAL_WEB_ORIGINS && LOCAL_WEB_ORIGINS[0]) || "http://localhost:8080";
+};
 const API_PUBLIC_BASE_URL = process.env.API_PUBLIC_BASE_URL || LOCAL_API_PUBLIC_BASE_URL;
 const SUCCESS_REDIRECT_PATH = "/user/work-details";
 const BIFROST_AADHAAR_START_ENDPOINT =
@@ -272,14 +283,25 @@ const callDigitapDigilockerStart = async ({ referenceId }) => {
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
-    logger.info("Digitap DigiLocker generate-url requested:", { referenceId, generateUrl });
+    const redirectUrl = (
+      process.env.DIGITAP_DIGILOCKER_REDIRECT_URL ||
+      DIGITAP_DIGILOCKER_REDIRECT_URL ||
+      "https://api.waqtmoney.com/api/react-aadhaar/callback"
+    ).trim();
+
+    const requestPayload = { uid: String(referenceId) };
+    if (redirectUrl) {
+      requestPayload.redirect_url = redirectUrl;
+    }
+
+    logger.info("Digitap DigiLocker generate-url requested:", { referenceId, generateUrl, redirectUrl });
     const res = await fetch(generateUrl, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: authHeader,
       },
-      body: JSON.stringify({ uid: String(referenceId) }),
+      body: JSON.stringify(requestPayload),
       signal: controller.signal,
     });
 
@@ -399,7 +421,7 @@ const compactCallbackQuery = (query) =>
   );
 const redirectAadhaarFailure = (req, res, reason) =>
   res.redirect(
-    `${CLIENT_BASE_URL}${getFailureRedirectPath(req)}?aadhaar=failed&reason=${encodeURIComponent(reason)}`
+    `${getClientBaseUrl(req)}${getFailureRedirectPath(req)}?aadhaar=failed&reason=${encodeURIComponent(reason)}`
   );
 
 const getCallbackPayload = (req) => ({
@@ -728,7 +750,7 @@ export const handleReactAadhaarCallback = async (req, res) => {
     const application = rows[0];
 
     if (!application) {
-      return res.redirect(`${CLIENT_BASE_URL}${getFailureRedirectPath(req)}?aadhaar=expired`);
+      return res.redirect(`${getClientBaseUrl(req)}${getFailureRedirectPath(req)}?aadhaar=expired`);
     }
 
     const details = await fetchUnifiedAadhaarData([
@@ -754,7 +776,7 @@ export const handleReactAadhaarCallback = async (req, res) => {
 
     const redirectAppId = encodeURIComponent(appId);
     return res.redirect(
-      `${CLIENT_BASE_URL}${getSuccessRedirectPath(req)}?aadhaar=verified${
+      `${getClientBaseUrl(req)}${getSuccessRedirectPath(req)}?aadhaar=verified${
         redirectAppId ? `&applicationId=${redirectAppId}` : ""
       }`
     );
