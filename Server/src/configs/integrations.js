@@ -76,8 +76,9 @@ export const PAN_DETAILS_API_URL =
 
 export const DIGITAP_API_URL =
   process.env.DIGITAP_API_URL || "https://svc.digitap.ai/credit_analytics/v2/cf";
-export const DIGITAP_CLIENT_ID = process.env.DIGITAP_CLIENT_ID || "";
-export const DIGITAP_CLIENT_SECRET = process.env.DIGITAP_CLIENT_SECRET || "";
+export const DIGITAP_CLIENT_ID = process.env.DIGITAP_CLIENT_ID || "53205998";
+export const DIGITAP_CLIENT_SECRET =
+  process.env.DIGITAP_CLIENT_SECRET || "4lBQRBHkJms0jLy7oTtnEuhEgofOGnwu";
 export const DIGITAP_DIGILOCKER_GENERATE_URL =
   process.env.DIGITAP_DIGILOCKER_GENERATE_URL || "https://api.digitap.ai/ent/v1/kyc/generate-url";
 export const DIGITAP_DIGILOCKER_DETAILS_URL =

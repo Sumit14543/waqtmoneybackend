@@ -17,6 +17,9 @@ import emailValidationRoutes from "./routes/emailValidation.routes.js";
 import {
   LOCAL_WEB_ORIGINS,
   PRODUCTION_WEB_ORIGINS,
+  DIGITAP_CLIENT_ID,
+  DIGITAP_CLIENT_SECRET,
+  DIGITAP_DIGILOCKER_REDIRECT_URL,
 } from "./configs/integrations.js";
 import logger from "./utils/logger.js";
 
@@ -246,6 +249,20 @@ app.get("/", (req, res) => {
 
 app.get("/api/health", (req, res) => {
   res.json({ success: true, status: "ok", version: "v3" });
+});
+
+app.get("/api/health/integrations", (req, res) => {
+  const digitapConfigured = Boolean(
+    (process.env.DIGITAP_CLIENT_ID || DIGITAP_CLIENT_ID) &&
+    (process.env.DIGITAP_CLIENT_SECRET || DIGITAP_CLIENT_SECRET)
+  );
+  res.json({
+    success: true,
+    digitapConfigured,
+    panProvider: digitapConfigured ? "digitap" : "universe_bifrost",
+    aadhaarProvider: digitapConfigured ? "digitap" : "bifrost",
+    aadhaarCallbackUrl: DIGITAP_DIGILOCKER_REDIRECT_URL,
+  });
 });
 
 // Sensitive Rate Limits (Authentication, OTP, Admin Auth, Session Recovery, PAN, Aadhaar)
