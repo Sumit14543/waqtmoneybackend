@@ -642,16 +642,16 @@ const resolveRepaymentContactFromPan = async (pan) => {
     // If CRM lookup fails, try local DB as fallback
     const localContact = await getRepaymentContactByPan(normalizedPan).catch(() => null);
     if (localContact) {
-      const localMobile = normalizeMobile(localContact.phone);
-      const crmDetailsFallback = await fetchCrmRepaymentDetails(localMobile);
-      if (crmDetailsFallback) {
+      const localMobile = normalizeMobile(localContact.phone || localContact.mobile);
+      if (/^[6-9]\d{9}$/.test(localMobile)) {
+        const crmDetailsFallback = await fetchCrmRepaymentDetails(localMobile).catch(() => null);
         return {
-          applicationId: localContact.applicationId,
-          crmApplicationId: crmDetailsFallback.application_id,
-          loanId: crmDetailsFallback.loan_id,
-          phone: crmDetailsFallback.mobile || localMobile,
-          email: crmDetailsFallback.crm_status?.email || localContact.email || "",
-          name: crmDetailsFallback.full_name || crmDetailsFallback.crm_status?.customerName || "Customer",
+          applicationId: localContact.applicationId || localContact.id,
+          crmApplicationId: crmDetailsFallback?.application_id || localContact.applicationId || "",
+          loanId: crmDetailsFallback?.loan_id || localContact.applicationId || "",
+          phone: crmDetailsFallback?.mobile || localMobile,
+          email: crmDetailsFallback?.crm_status?.email || localContact.email || "",
+          name: crmDetailsFallback?.full_name || crmDetailsFallback?.crm_status?.customerName || localContact.full_name || "Customer",
           crmDetails: crmDetailsFallback,
         };
       }

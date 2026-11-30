@@ -242,18 +242,28 @@ const fetchCrmLeadStatus = async (params) => {
     }
   });
 
-  const response = await fetch(url, { headers: buildCrmHeaders() });
-  const payload = await readJsonOrText(response);
+  const controller = new AbortController();
+  const timeoutMs = Number(process.env.CRM_STATUS_TIMEOUT_MS || 4000);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-  if (!response.ok || payload?.success === false) {
-    const error = new Error(payload.message || "Unable to fetch CRM lead status");
-    error.statusCode = response.status;
-    error.data = payload;
+  try {
+    const response = await fetch(url, { headers: buildCrmHeaders(), signal: controller.signal });
+    clearTimeout(timeoutId);
+    const payload = await readJsonOrText(response);
+
+    if (!response.ok || payload?.success === false) {
+      const error = new Error(payload.message || "Unable to fetch CRM lead status");
+      error.statusCode = response.status;
+      error.data = payload;
+      throw error;
+    }
+
+    const lookupIdentifier = params.sourceLeadId || params.sourceApplicationId || params.loanId || params.mobile || params.pan || "";
+    return unwrapCrmData(payload, lookupIdentifier);
+  } catch (error) {
+    clearTimeout(timeoutId);
     throw error;
   }
-
-  const lookupIdentifier = params.sourceLeadId || params.sourceApplicationId || params.loanId || params.mobile || params.pan || "";
-  return unwrapCrmData(payload, lookupIdentifier);
 };
 
 const fetchCrmLeadStatusById = (identifier) =>
@@ -504,19 +514,30 @@ export const syncRepaymentToCRM = async (repayment) => {
     status: repayment.status || "success",
   };
 
-  const response = await fetch(CRM_REPAYMENTS_API_URL, {
-    method: "POST",
-    headers: buildCrmHeaders(),
-    body: JSON.stringify(payload),
-  });
-  const data = await readJsonOrText(response);
+  const controller = new AbortController();
+  const timeoutMs = Number(process.env.CRM_REPAYMENT_TIMEOUT_MS || 4000);
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-  if (!response.ok || data?.success === false) {
-    const error = new Error(data.message || "Unable to sync repayment details");
-    error.statusCode = response.status;
-    error.data = data;
+  try {
+    const response = await fetch(CRM_REPAYMENTS_API_URL, {
+      method: "POST",
+      headers: buildCrmHeaders(),
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+    clearTimeout(timeoutId);
+    const data = await readJsonOrText(response);
+
+    if (!response.ok || data?.success === false) {
+      const error = new Error(data.message || "Unable to sync repayment details");
+      error.statusCode = response.status;
+      error.data = data;
+      throw error;
+    }
+
+    return data;
+  } catch (error) {
+    clearTimeout(timeoutId);
     throw error;
   }
-
-  return data;
 };
