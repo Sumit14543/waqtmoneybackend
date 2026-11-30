@@ -154,7 +154,7 @@ jobs:
               if [ -f app.pid ]; then kill -9 \$(cat app.pid) 2>/dev/null || true; rm -f app.pid; fi
               if command -v lsof >/dev/null 2>&1; then lsof -ti:5001 | xargs -r kill -9 2>/dev/null || true; fi
               if command -v fuser >/dev/null 2>&1; then fuser -k -9 5001/tcp 2>/dev/null || true; fi
-              if command -v pgrep >/dev/null 2>&1; then pgrep -u \$(whoami) -f 'PORT=5001' | xargs -r kill -9 2>/dev/null || true; fi
+              true
             "
 
       - name: Start Backend
