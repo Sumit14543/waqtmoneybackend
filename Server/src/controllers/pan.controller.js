@@ -431,6 +431,7 @@ const sendPanVerificationResponse = (res, {
   uanNumber = "",
   aadhaarMasked = "",
   localMock = false,
+  provider = "",
 }) => res.json({
   success: true,
   status: "success",
@@ -446,6 +447,7 @@ const sendPanVerificationResponse = (res, {
   aadhaarMasked,
   aadhaar_masked: aadhaarMasked,
   localMock,
+  provider,
 });
 
 export const verifyPan = async (req, res) => {
@@ -705,6 +707,7 @@ export const verifyPan = async (req, res) => {
       gender,
       uanNumber,
       aadhaarMasked,
+      provider: providerUsed,
     });
   } catch (error) {
     logger.error("PAN API Error:", error.message);
