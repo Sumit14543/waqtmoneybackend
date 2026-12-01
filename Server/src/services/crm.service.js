@@ -539,22 +539,29 @@ const syncEndpoint = async (endpoint, leadData) => {
       requestUrl = urlObj.toString();
     }
 
+    const timeoutMs = isGet
+      ? Number.parseInt(process.env.CRM_ACTIVE_CHECK_TIMEOUT_MS || "8000", 10)
+      : Number.parseInt(process.env.CRM_LEAD_SYNC_TIMEOUT_MS || "25000", 10);
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 4000);
+    const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
-    const response = await fetch(requestUrl, {
-      method: isGet ? "GET" : "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(apiKey ? { 
-          [endpoint.keyHeader]: apiKey,
-          "Authorization": `Bearer ${apiKey}`
-        } : {}),
-      },
-      ...(!isGet ? { body: JSON.stringify(payload) } : {}),
-      signal: controller.signal,
-    });
-    clearTimeout(timeoutId);
+    let response;
+    try {
+      response = await fetch(requestUrl, {
+        method: isGet ? "GET" : "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(apiKey ? {
+            [endpoint.keyHeader]: apiKey,
+            "Authorization": `Bearer ${apiKey}`
+          } : {}),
+        },
+        ...(!isGet ? { body: JSON.stringify(payload) } : {}),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timeoutId);
+    }
     const data = await readJsonOrText(response);
 
     logger.debug("CRM sync response:", {
