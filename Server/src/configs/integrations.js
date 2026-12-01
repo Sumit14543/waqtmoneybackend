@@ -106,3 +106,21 @@ export const CASHFREE_PRODUCTION_BASE_URL =
   process.env.CASHFREE_PRODUCTION_BASE_URL || "https://api.cashfree.com/pg";
 export const CASHFREE_SANDBOX_BASE_URL =
   process.env.CASHFREE_SANDBOX_BASE_URL || "https://sandbox.cashfree.com/pg";
+
+const CASHFREE_VERIFICATION_ENV = String(
+  process.env.CASHFREE_VERIFICATION_ENV || "production",
+)
+  .trim()
+  .toLowerCase();
+
+export const CASHFREE_VERIFICATION_BASE_URL = trimTrailingSlash(
+  process.env.CASHFREE_VERIFICATION_BASE_URL ||
+    (CASHFREE_VERIFICATION_ENV === "sandbox"
+      ? "https://sandbox.cashfree.com/verification"
+      : "https://api.cashfree.com/verification"),
+);
+export const CASHFREE_VERIFICATION_PAN_URL =
+  process.env.CASHFREE_VERIFICATION_PAN_URL ||
+  `${CASHFREE_VERIFICATION_BASE_URL}/pan/advance`;
+export const CASHFREE_VERIFICATION_API_VERSION =
+  process.env.CASHFREE_VERIFICATION_API_VERSION || "2024-12-01";

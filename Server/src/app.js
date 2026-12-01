@@ -263,14 +263,31 @@ app.get("/api/debug-version", (req, res) => {
 });
 
 app.get("/api/health/integrations", (req, res) => {
+  const cashfreePanConfigured = Boolean(
+    (
+      process.env.CASHFREE_VERIFICATION_CLIENT_ID ||
+      process.env.CASHFREE_PAN_CLIENT_ID ||
+      process.env.CASHFREE_SECURE_ID_CLIENT_ID
+    )?.trim() &&
+      (
+        process.env.CASHFREE_VERIFICATION_CLIENT_SECRET ||
+        process.env.CASHFREE_PAN_CLIENT_SECRET ||
+        process.env.CASHFREE_SECURE_ID_CLIENT_SECRET
+      )?.trim()
+  );
   const digitapConfigured = Boolean(
     (process.env.DIGITAP_CLIENT_ID || DIGITAP_CLIENT_ID) &&
     (process.env.DIGITAP_CLIENT_SECRET || DIGITAP_CLIENT_SECRET)
   );
   res.json({
     success: true,
+    cashfreePanConfigured,
     digitapConfigured,
-    panProvider: digitapConfigured ? "digitap" : "universe_bifrost",
+    panProvider: cashfreePanConfigured
+      ? "cashfree_pan_360"
+      : digitapConfigured
+        ? "digitap"
+        : "universe_bifrost",
     aadhaarProvider: digitapConfigured ? "digitap" : "bifrost",
     aadhaarCallbackUrl: DIGITAP_DIGILOCKER_REDIRECT_URL,
   });

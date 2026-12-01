@@ -1,5 +1,7 @@
 import db from "../configs/db.js";
 import {
+  CASHFREE_VERIFICATION_API_VERSION,
+  CASHFREE_VERIFICATION_PAN_URL,
   DIGITAP_API_URL,
   DIGITAP_CLIENT_ID,
   DIGITAP_CLIENT_SECRET,
@@ -154,20 +156,30 @@ const maskAadhaar = (value) => {
   return "";
 };
 
-const parsePanApiResponse = (data) => {
+export const parsePanApiResponse = (data) => {
   const result = data?.data?.result || data?.result || data?.data || data || {};
   const nameParts = result.name && typeof result.name === "object" ? result.name : {};
 
   const fullName = normalizeText(
     result.full_name ||
       result.fullName ||
+      result.registered_name ||
+      result.name_pan_card ||
       result.name_on_card ||
       result.fullname ||
       result.pan_name ||
       (typeof result.name === "string" && result.name !== "Y" && result.name !== "N" ? result.name : "") ||
       [nameParts.first_name, nameParts.middle_name, nameParts.last_name].filter(Boolean).join(" ") ||
       [result.first_name, result.middle_name, result.last_name].filter(Boolean).join(" ") ||
-      findValueByKeys(result, ["name_on_card", "fullname", "full_name", "fullName", "pan_name"])
+      findValueByKeys(result, [
+        "registered_name",
+        "name_pan_card",
+        "name_on_card",
+        "fullname",
+        "full_name",
+        "fullName",
+        "pan_name",
+      ])
   );
 
   const rawDob = result.dob !== "Y" && result.dob !== "N"
@@ -221,12 +233,14 @@ const parsePanApiResponse = (data) => {
   );
 
   const aadhaarMasked = maskAadhaar(
-    result.masked_aadhaar ||
+    result.masked_aadhaar_number ||
+      result.masked_aadhaar ||
       result.maskedAadhaar ||
       result.masked_aadhar ||
       result.maskedAadhar ||
       result.aadhaar_number ||
       findValueByKeys(result, [
+        "masked_aadhaar_number",
         "aadhaar",
         "aadhar",
         "aadhaar_number",
@@ -239,6 +253,7 @@ const parsePanApiResponse = (data) => {
         "uidai",
       ]) ||
       findValueByKeys(data, [
+        "masked_aadhaar_number",
         "masked_aadhaar",
         "masked_aadhar",
         "maskedAadhaar",
@@ -264,6 +279,161 @@ const parsePanApiResponse = (data) => {
     gender,
     aadhaarMasked,
   };
+};
+
+export const getCashfreeVerificationCredentials = () => {
+  const clientId = String(
+    process.env.CASHFREE_VERIFICATION_CLIENT_ID ||
+      process.env.CASHFREE_PAN_CLIENT_ID ||
+      process.env.CASHFREE_SECURE_ID_CLIENT_ID ||
+      ""
+  ).trim();
+  const clientSecret = String(
+    process.env.CASHFREE_VERIFICATION_CLIENT_SECRET ||
+      process.env.CASHFREE_PAN_CLIENT_SECRET ||
+      process.env.CASHFREE_SECURE_ID_CLIENT_SECRET ||
+      ""
+  ).trim();
+
+  return {
+    configured: Boolean(clientId && clientSecret),
+    clientId,
+    clientSecret,
+  };
+};
+
+export const callCashfreePanApi = async ({ pan, applicationId, fetchImpl = fetch }) => {
+  const { configured, clientId, clientSecret } = getCashfreeVerificationCredentials();
+  const apiUrl = String(
+    process.env.CASHFREE_VERIFICATION_PAN_URL ||
+      CASHFREE_VERIFICATION_PAN_URL ||
+      "https://api.cashfree.com/verification/pan/advance"
+  ).trim();
+  const apiVersion = String(
+    process.env.CASHFREE_VERIFICATION_API_VERSION ||
+      CASHFREE_VERIFICATION_API_VERSION ||
+      "2024-12-01"
+  ).trim();
+
+  if (!configured) {
+    return {
+      configured: false,
+      success: false,
+      error: "Cashfree verification credentials not configured",
+    };
+  }
+
+  const verificationId = `${applicationId || "WM"}_${Date.now()}`
+    .replace(/[^a-zA-Z0-9_-]/g, "_")
+    .slice(0, 50);
+
+  logger.info("Cashfree PAN 360 verification requested", {
+    pan,
+    applicationId,
+    apiUrl,
+  });
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 10000);
+
+  try {
+    const response = await fetchImpl(apiUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-client-id": clientId,
+        "x-client-secret": clientSecret,
+        "x-api-version": apiVersion,
+      },
+      body: JSON.stringify({
+        verification_id: verificationId,
+        pan,
+      }),
+      signal: controller.signal,
+    });
+
+    clearTimeout(timeoutId);
+    const text = await response.text();
+    logger.debug("Cashfree PAN 360 response received:", {
+      status: response.status,
+      contentLength: text.length,
+    });
+
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      return {
+        configured: true,
+        success: false,
+        status: response.status,
+        message: "Invalid JSON from Cashfree PAN API",
+      };
+    }
+
+    if (response.status === 403 || data?.code === "ip_validation_failed") {
+      const msg = data?.message || "Forbidden: IP not whitelisted";
+      const ipBlocked = data?.code === "ip_validation_failed" || /ip not whitelisted/i.test(msg);
+      logger.warn("Cashfree PAN 403 Forbidden:", { msg, ipBlocked });
+      return {
+        configured: true,
+        success: false,
+        status: response.status,
+        ipBlocked,
+        message: ipBlocked
+          ? `Cashfree PAN Error: ${msg}. Server IP must be whitelisted in Cashfree Secure ID.`
+          : msg,
+        data,
+      };
+    }
+
+    const normalizedPanStatus = String(data?.status || "").trim().toUpperCase();
+    const msg = data?.message || data?.error_msg || "Cashfree PAN verification failed";
+    const isInvalidPanStatus = Boolean(
+      (normalizedPanStatus && normalizedPanStatus !== "VALID") ||
+        ((response.status === 400 || response.status === 404 || response.status === 422) &&
+          /invalid\s*pan|pan.*invalid|not found|does not exist/i.test(msg))
+    );
+
+    if (!response.ok || isInvalidPanStatus) {
+      return {
+        configured: true,
+        success: false,
+        invalidPan: isInvalidPanStatus,
+        status: response.status,
+        message: isInvalidPanStatus ? "Invalid PAN number or PAN details not found." : msg,
+        data,
+      };
+    }
+
+    const parsed = parsePanApiResponse(data);
+    if (!parsed.fullName) {
+      return {
+        configured: true,
+        success: false,
+        status: response.status,
+        message: "PAN holder name not returned by Cashfree PAN 360",
+        data,
+      };
+    }
+
+    return {
+      configured: true,
+      success: true,
+      status: 200,
+      data,
+      parsed,
+    };
+  } catch (err) {
+    clearTimeout(timeoutId);
+    logger.error("Cashfree PAN 360 request error:", err.message);
+    return {
+      configured: true,
+      success: false,
+      status: 500,
+      message: err.name === "AbortError" ? "Cashfree PAN request timed out" : err.message,
+    };
+  }
 };
 
 const callDigitapPanApi = async ({ pan, applicationId }) => {
@@ -532,15 +702,36 @@ export const verifyPan = async (req, res) => {
 
     let verifiedDetails = null;
     let providerUsed = "";
+    let cashfreeAttempt = null;
     let digitapAttempt = null;
 
-    // 1. Try Digitap if configured
+    // 1. Primary: Cashfree PAN 360 if configured
+    if (getCashfreeVerificationCredentials().configured) {
+      cashfreeAttempt = await callCashfreePanApi({ pan: PAN_Number, applicationId });
+      if (cashfreeAttempt.success && cashfreeAttempt.parsed?.fullName) {
+        verifiedDetails = cashfreeAttempt.parsed;
+        providerUsed = "cashfree";
+        logger.info("PAN verified via Cashfree PAN 360 successfully:", { pan: PAN_Number });
+      } else if (cashfreeAttempt.invalidPan) {
+        return res.status(400).json({
+          message: cashfreeAttempt.message || "Invalid PAN number or PAN details not found.",
+        });
+      } else {
+        logger.warn("Cashfree PAN 360 verification did not succeed, checking fallback:", {
+          message: cashfreeAttempt.message,
+          status: cashfreeAttempt.status,
+          ipBlocked: cashfreeAttempt.ipBlocked,
+        });
+      }
+    }
+
+    // 2. Fallback: Digitap if configured
     const isDigitapConfigured = Boolean(
       (process.env.DIGITAP_CLIENT_ID || DIGITAP_CLIENT_ID) &&
       (process.env.DIGITAP_CLIENT_SECRET || DIGITAP_CLIENT_SECRET)
     );
 
-    if (isDigitapConfigured) {
+    if (!verifiedDetails && isDigitapConfigured) {
       digitapAttempt = await callDigitapPanApi({ pan: PAN_Number, applicationId });
       if (digitapAttempt.success && digitapAttempt.parsed?.fullName) {
         verifiedDetails = digitapAttempt.parsed;
@@ -555,7 +746,7 @@ export const verifyPan = async (req, res) => {
       }
     }
 
-    // 2. If Digitap not successful, try Bifrost fallback
+    // 3. Fallback: Bifrost
     if (!verifiedDetails) {
       const panApiToken = process.env.BIFROST_API_TOKEN || process.env.PAN_API_KEY || "";
 
@@ -624,6 +815,12 @@ export const verifyPan = async (req, res) => {
 
     // 4. If all failed, return meaningful error to client
     if (!verifiedDetails || !verifiedDetails.fullName) {
+      if (cashfreeAttempt?.ipBlocked) {
+        return res.status(400).json({
+          message: "Cashfree PAN API IP Not Allowed: Please whitelist server IP in Cashfree Secure ID dashboard.",
+        });
+      }
+
       if (digitapAttempt?.ipBlocked) {
         return res.status(400).json({
           message: "Digitap API IP Not Allowed: Please whitelist server IP in Digitap dashboard.",
