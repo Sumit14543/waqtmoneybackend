@@ -240,6 +240,9 @@ export const updateApp = async (req, res, next) => {
           results: crmSync?.crmSyncResults,
         });
       } catch (crmErr) {
+        if (crmErr?.statusCode === 409) {
+          throw crmErr;
+        }
         logger.warn("CRM submission warning during video_kyc_completed (proceeding anyway):", crmErr?.message || crmErr);
       }
     }
