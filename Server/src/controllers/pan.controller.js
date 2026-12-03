@@ -179,6 +179,10 @@ export const parsePanApiResponse = (data) => {
         "full_name",
         "fullName",
         "pan_name",
+        "pan_holder_name",
+        "holder_name",
+        "name_on_pan",
+        "customer_name",
       ])
   );
 
@@ -441,12 +445,17 @@ export const callCashfreePanApi = async ({ pan, applicationId, name = "", fetchI
 
       const parsed = parsePanApiResponse(data);
       if (!parsed.fullName) {
+        logger.warn("Cashfree PAN 200 response missing holder name:", {
+          responseKeys: data && typeof data === "object" ? Object.keys(data) : [],
+          hasValidFlag: typeof data?.valid === "boolean" ? data.valid : undefined,
+          panStatus: normalizedPanStatus || undefined,
+        });
         return {
           configured: true,
           success: false,
           status: response.status,
           code: data?.code || "",
-          message: "PAN holder name not returned by Cashfree PAN API",
+          message: "PAN holder name not returned by provider",
           data,
         };
       }
@@ -904,26 +913,15 @@ export const verifyPan = async (req, res) => {
       });
     }
 
-    // 4. If all failed, return meaningful error to client
+    // 4. If all failed, return generic user-safe error without exposing provider names
     if (!verifiedDetails || !verifiedDetails.fullName) {
-      if (cashfreeAttempt?.ipBlocked) {
-        return res.status(400).json({
-          message: "Cashfree PAN API IP Not Allowed: Please whitelist server IP in Cashfree Secure ID dashboard.",
-        });
-      }
-
-      if (digitapAttempt?.ipBlocked) {
-        return res.status(400).json({
-          message: "Digitap API IP Not Allowed: Please whitelist server IP in Digitap dashboard.",
-        });
-      }
-
       const diagnostics = {
         cashfree: cashfreeAttempt
           ? {
               configured: cashfreeAttempt.configured,
               status: cashfreeAttempt.status || null,
               code: cashfreeAttempt.code || null,
+              ipBlocked: Boolean(cashfreeAttempt.ipBlocked),
               message: cashfreeAttempt.message || null,
             }
           : { configured: false },
@@ -931,6 +929,7 @@ export const verifyPan = async (req, res) => {
           ? {
               configured: digitapAttempt.configured,
               status: digitapAttempt.status || null,
+              ipBlocked: Boolean(digitapAttempt.ipBlocked),
               message: digitapAttempt.message || null,
             }
           : { configured: false },
@@ -939,15 +938,8 @@ export const verifyPan = async (req, res) => {
 
       logger.error("All PAN verification providers failed:", diagnostics);
 
-      const primaryReason = cashfreeAttempt?.message
-        ? `Cashfree PAN (${cashfreeAttempt.status || "ERR"}): ${cashfreeAttempt.message}`
-        : "";
-
       return res.status(400).json({
-        message: primaryReason
-          ? `PAN verification could not be completed (${primaryReason}).`
-          : "PAN verification could not be completed at this time. Please retry after some time.",
-        diagnostics,
+        message: "PAN verification could not be completed at this time. Please retry after some time.",
       });
     }
 
