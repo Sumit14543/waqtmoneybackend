@@ -184,6 +184,33 @@ test("callCashfreePanApi supports Cashfree simple PAN API VALID and valid:false 
     assert.equal(callCount, 2);
     assert.equal(retryResult.success, true);
     assert.equal(retryResult.parsed.fullName, "SWEETO SIBI");
+
+    let missingNameCalls = 0;
+    const seenVerificationIds = new Set();
+    const missingNameRetryResult = await callCashfreePanApi({
+      pan: "MMTPS3832B",
+      applicationId: "WAQTMN-PD-018200",
+      fetchImpl: async (_url, options) => {
+        missingNameCalls += 1;
+        const body = JSON.parse(options.body);
+        seenVerificationIds.add(body.verification_id);
+        if (missingNameCalls === 1) {
+          return new Response(
+            JSON.stringify({ valid: true, pan_status: "VALID", registered_name: null }),
+            { status: 200, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        return new Response(
+          JSON.stringify({ valid: true, pan_status: "VALID", registered_name: "ABHISHEK MANISH SINGH" }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      },
+    });
+
+    assert.equal(missingNameCalls, 2);
+    assert.equal(seenVerificationIds.size, 2);
+    assert.equal(missingNameRetryResult.success, true);
+    assert.equal(missingNameRetryResult.parsed.fullName, "ABHISHEK MANISH SINGH");
   } finally {
     if (prevId === undefined) delete process.env.CASHFREE_VERIFICATION_CLIENT_ID;
     else process.env.CASHFREE_VERIFICATION_CLIENT_ID = prevId;

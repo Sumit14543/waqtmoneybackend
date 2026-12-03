@@ -346,11 +346,9 @@ export const callCashfreePanApi = async ({ pan, applicationId, name = "", fetchI
     };
   }
 
-  const verificationId = `${applicationId || "WM"}_${Date.now()}`
-    .replace(/[^a-zA-Z0-9_-]/g, "_")
-    .slice(0, 50);
   const cleanName = sanitizePanHolderName(name);
   const isSimplePanEndpoint = /\/verification\/pan$/i.test(apiUrl);
+  let attemptSeq = 0;
 
   logger.info("Cashfree PAN verification requested", {
     pan,
@@ -359,6 +357,10 @@ export const callCashfreePanApi = async ({ pan, applicationId, name = "", fetchI
   });
 
   const executeAttempt = async ({ includeVerificationId = true, includeApiVersion = true, includeName = false }) => {
+    attemptSeq += 1;
+    const verificationId = `${applicationId || "WM"}_${Date.now()}_${attemptSeq}`
+      .replace(/[^a-zA-Z0-9_-]/g, "_")
+      .slice(0, 50);
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 10000);
     const headers = {
@@ -453,6 +455,7 @@ export const callCashfreePanApi = async ({ pan, applicationId, name = "", fetchI
         return {
           configured: true,
           success: false,
+          missingHolderName: true,
           status: response.status,
           code: data?.code || "",
           message: "PAN holder name not returned by provider",
@@ -502,6 +505,19 @@ export const callCashfreePanApi = async ({ pan, applicationId, name = "", fetchI
     attempt = await executeAttempt({
       includeVerificationId: false,
       includeApiVersion: false,
+      includeName: false,
+    });
+  } else if (!attempt.success && attempt.missingHolderName && isSimplePanEndpoint) {
+    // Cashfree /verification/pan intermittently returns Valid with blank registered_name;
+    // one short automatic retry often routes to an upstream gateway that returns registered_name.
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    logger.warn("Cashfree simple PAN retrying after 200 response with empty holder name", {
+      pan,
+      applicationId,
+    });
+    attempt = await executeAttempt({
+      includeVerificationId: true,
+      includeApiVersion: true,
       includeName: false,
     });
   }
