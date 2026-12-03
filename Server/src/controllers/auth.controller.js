@@ -361,25 +361,26 @@ const fetchCrmLeadStatusBySourceId = async (sourceId) => {
   let lastError;
 
   for (const endpointUrl of CRM_STATUS_API_URLS) {
-    try {
-      const url = new URL(endpointUrl);
-      url.searchParams.set("sourceSystem", "waqtmoney");
-      url.searchParams.set("sourceLeadId", sourceId);
-      url.searchParams.set("sourceApplicationId", sourceId);
+    for (const queryParamKey of ["sourceApplicationId", "sourceLeadId"]) {
+      try {
+        const url = new URL(endpointUrl);
+        url.searchParams.set("sourceSystem", "waqtmoney");
+        url.searchParams.set(queryParamKey, sourceId);
 
-      const response = await fetch(url, {
-        headers: buildIntegrationHeaders(),
-      });
-      const data = await response.json().catch(() => ({}));
+        const response = await fetch(url, {
+          headers: buildIntegrationHeaders(),
+        });
+        const data = await response.json().catch(() => ({}));
 
-      if (response.ok && data.success) {
-        return data.data || null;
+        if (response.ok && data.success) {
+          return data.data || null;
+        }
+
+        lastError = new Error(data.message || "Unable to fetch application status");
+        lastError.statusCode = response.status;
+      } catch (error) {
+        lastError = error;
       }
-
-      lastError = new Error(data.message || "Unable to fetch application status");
-      lastError.statusCode = response.status;
-    } catch (error) {
-      lastError = error;
     }
   }
 

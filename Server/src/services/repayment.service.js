@@ -266,11 +266,30 @@ const fetchCrmLeadStatus = async (params) => {
   }
 };
 
-const fetchCrmLeadStatusById = (identifier) =>
-  fetchCrmLeadStatus({
-    sourceLeadId: identifier,
-    sourceApplicationId: identifier,
-  });
+const fetchCrmLeadStatusById = async (identifier) => {
+  const paramCandidates = [
+    { sourceApplicationId: identifier },
+    { sourceLeadId: identifier },
+  ];
+
+  let lastError = null;
+  for (const params of paramCandidates) {
+    try {
+      const result = await fetchCrmLeadStatus(params);
+      if (result) {
+        return result;
+      }
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  if (lastError) {
+    throw lastError;
+  }
+
+  return null;
+};
 
 const fetchCrmLeadStatusByMobile = (mobile) =>
   fetchCrmLeadStatus({ mobile: normalizeMobile(mobile) });
@@ -414,7 +433,7 @@ export const buildRepaymentApplicationFromCRM = (identifier, _summary, crmStatus
     full_name: crmStatus.customerName || "Customer",
     dpd_interest: dpdInterest || undefined,
     mobile: normalizeMobile(crmStatus.phone),
-    pan_number: crmStatus.pan || crmStatus.panNumber || "",
+    pan_number: crmStatus.pan || crmStatus.panNumber || crmStatus.pan_number || "",
     requested_loan_amount: requestedLoanAmount || undefined,
     loan_amount: approvedLoanAmount || undefined,
     principal_amount: approvedLoanAmount || undefined,

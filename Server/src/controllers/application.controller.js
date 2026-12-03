@@ -338,12 +338,23 @@ export const getRepaymentDetails = async (req, res, next) => {
 
     let repaymentDetails = await fetchCrmRepaymentDetails(identifier);
 
-    if (!repaymentDetails && !/^[6-9]\d{9}$/.test(identifier.replace(/\D/g, "").slice(-10))) {
-      const application = await getApplicationById(identifier).catch(() => null);
-      const mobile = String(application?.mobile || "").replace(/\D/g, "").slice(-10);
+    if (!repaymentDetails) {
+      const lookupIdForDb = isApplicationStyleId(identifier)
+        ? identifier
+        : tokenPayload.applicationId || identifier;
+      const application = await getApplicationById(lookupIdForDb).catch(() => null);
+      const fallbackIdentifiers = [
+        tokenPayload.applicationId,
+        application?.application_id,
+        tokenPayload.phone,
+        application?.mobile,
+        tokenPayload.pan,
+        application?.pan_number,
+        getRealLoanId(tokenPayload.loanId),
+      ].filter((candidate) => candidate && String(candidate).trim() !== identifier);
 
-      if (/^[6-9]\d{9}$/.test(mobile)) {
-        repaymentDetails = await fetchCrmRepaymentDetails(mobile);
+      if (fallbackIdentifiers.length > 0) {
+        repaymentDetails = await fetchFirstCrmRepaymentDetails(fallbackIdentifiers);
       }
     }
 
@@ -646,7 +657,7 @@ const resolveRepaymentContactFromPan = async (pan) => {
       return {
         applicationId: localContact.applicationId || localContact.id,
         crmApplicationId: localContact.applicationId || "",
-        loanId: localContact.applicationId || "",
+        loanId: "",
         phone: localMobile,
         email: localContact.email || "",
         name: localContact.full_name || "Customer",
@@ -1266,10 +1277,19 @@ export const verifyRepaymentOtp = async (req, res, next) => {
       : req.body.pan
         ? await resolveRepaymentContactFromPan(req.body.pan)
         : await resolveRepaymentContactFromCRM(req.body);
-    const crmDetails = contact.loanId
+    const realContactLoanId = getRealLoanId(contact.loanId);
+    const crmDetails = realContactLoanId
       ? null
-      : await fetchCrmRepaymentDetails(contact.phone).catch(() => null);
-    const loanId = contact.loanId || crmDetails?.loan_id || await getRepaymentLoanIdForApplication(contact.applicationId);
+      : await fetchFirstCrmRepaymentDetails([
+          contact.applicationId,
+          contact.crmApplicationId,
+          contact.phone,
+          req.body.pan,
+        ]).catch(() => null);
+    const loanId =
+      realContactLoanId ||
+      getRealLoanId(crmDetails?.loan_id) ||
+      (await getRepaymentLoanIdForApplication(contact.applicationId));
     const crmApplicationId = contact.crmApplicationId || crmDetails?.application_id || "";
     const result = verifyOTPService({
       phone: contact.phone,
@@ -1336,14 +1356,14 @@ export const createRepaymentPaymentOrder = async (req, res, next) => {
     const effectiveCrmDetails = await fetchFirstCrmRepaymentDetails([
       requestMobile,
       tokenPayload.phone,
-      tokenPayload.pan,
+      requestedApplicationId,
+      tokenPayload.applicationId,
       tokenApplicationMobile,
       requestedApplicationMobile,
       requestedRepaymentLookupId,
       requestedLoanId,
-      requestedApplicationId,
       tokenPayload.loanId,
-      tokenPayload.applicationId,
+      tokenPayload.pan,
     ]);
 
     if (!effectiveCrmDetails) {
