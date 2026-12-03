@@ -318,7 +318,14 @@ export const getCashfreePanApiUrl = () => {
   return configuredUrl.replace(/\/pan\/advance$/i, "/pan");
 };
 
-export const callCashfreePanApi = async ({ pan, applicationId, fetchImpl = fetch }) => {
+const sanitizePanHolderName = (value) =>
+  String(value || "")
+    .replace(/[^a-zA-Z.\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 100);
+
+export const callCashfreePanApi = async ({ pan, applicationId, name = "", fetchImpl = fetch }) => {
   const { configured, clientId, clientSecret } = getCashfreeVerificationCredentials();
   const apiUrl = getCashfreePanApiUrl();
   const apiVersion = String(
@@ -338,6 +345,8 @@ export const callCashfreePanApi = async ({ pan, applicationId, fetchImpl = fetch
   const verificationId = `${applicationId || "WM"}_${Date.now()}`
     .replace(/[^a-zA-Z0-9_-]/g, "_")
     .slice(0, 50);
+  const cleanName = sanitizePanHolderName(name);
+  const isSimplePanEndpoint = /\/verification\/pan$/i.test(apiUrl);
 
   logger.info("Cashfree PAN verification requested", {
     pan,
@@ -345,110 +354,150 @@ export const callCashfreePanApi = async ({ pan, applicationId, fetchImpl = fetch
     apiUrl,
   });
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000);
+  const executeAttempt = async ({ includeVerificationId = true, includeApiVersion = true, includeName = false }) => {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    const headers = {
+      "Content-Type": "application/json",
+      "x-client-id": clientId,
+      "x-client-secret": clientSecret,
+      ...(includeApiVersion && apiVersion ? { "x-api-version": apiVersion } : {}),
+    };
+    const bodyPayload = {
+      ...(includeVerificationId ? { verification_id: verificationId } : {}),
+      pan,
+      ...(includeName && cleanName ? { name: cleanName } : {}),
+    };
 
-  try {
-    const response = await fetchImpl(apiUrl, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-client-id": clientId,
-        "x-client-secret": clientSecret,
-        "x-api-version": apiVersion,
-      },
-      body: JSON.stringify({
-        verification_id: verificationId,
-        pan,
-      }),
-      signal: controller.signal,
-    });
-
-    clearTimeout(timeoutId);
-    const text = await response.text();
-    logger.debug("Cashfree PAN response received:", {
-      status: response.status,
-      contentLength: text.length,
-    });
-
-    let data;
     try {
-      data = JSON.parse(text);
-    } catch {
-      return {
-        configured: true,
-        success: false,
-        status: response.status,
-        message: "Invalid JSON from Cashfree PAN API",
-      };
-    }
+      const response = await fetchImpl(apiUrl, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(bodyPayload),
+        signal: controller.signal,
+      });
 
-    if (response.status === 403 || data?.code === "ip_validation_failed") {
-      const msg = data?.message || "Forbidden: IP not whitelisted";
-      const ipBlocked = data?.code === "ip_validation_failed" || /ip not whitelisted/i.test(msg);
-      logger.warn("Cashfree PAN 403 Forbidden:", { msg, ipBlocked });
+      clearTimeout(timeoutId);
+      const text = await response.text();
+      logger.debug("Cashfree PAN response received:", {
+        status: response.status,
+        contentLength: text.length,
+        includeVerificationId,
+        includeApiVersion,
+        includeName,
+      });
+
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        return {
+          configured: true,
+          success: false,
+          status: response.status,
+          message: `Invalid JSON from Cashfree PAN API (HTTP ${response.status})`,
+        };
+      }
+
+      if (response.status === 403 || data?.code === "ip_validation_failed") {
+        const msg = data?.message || "Forbidden: IP not whitelisted";
+        const ipBlocked = data?.code === "ip_validation_failed" || /ip not whitelisted/i.test(msg);
+        logger.warn("Cashfree PAN 403 Forbidden:", { msg, ipBlocked, code: data?.code });
+        return {
+          configured: true,
+          success: false,
+          status: response.status,
+          code: data?.code || "",
+          ipBlocked,
+          message: ipBlocked
+            ? `Cashfree PAN Error: ${msg}. Server IP must be whitelisted in Cashfree Secure ID.`
+            : msg,
+          data,
+        };
+      }
+
+      const normalizedPanStatus = String(data?.status || data?.pan_status || "")
+        .trim()
+        .toUpperCase();
+      const msg = data?.message || data?.error_msg || data?.error || "Cashfree PAN verification failed";
+      const isInvalidPanStatus = Boolean(
+        data?.valid === false ||
+          (normalizedPanStatus && !["VALID", "SUCCESS", "E", "EXISTING AND VALID"].includes(normalizedPanStatus)) ||
+          ((response.status === 400 || response.status === 404 || response.status === 422) &&
+            /invalid\s*pan|pan.*invalid|pan not found|does not exist/i.test(msg))
+      );
+
+      if (!response.ok || isInvalidPanStatus) {
+        return {
+          configured: true,
+          success: false,
+          invalidPan: isInvalidPanStatus,
+          status: response.status,
+          code: data?.code || data?.type || "",
+          message: isInvalidPanStatus ? "Invalid PAN number or PAN details not found." : msg,
+          data,
+        };
+      }
+
+      const parsed = parsePanApiResponse(data);
+      if (!parsed.fullName) {
+        return {
+          configured: true,
+          success: false,
+          status: response.status,
+          code: data?.code || "",
+          message: "PAN holder name not returned by Cashfree PAN API",
+          data,
+        };
+      }
+
       return {
         configured: true,
-        success: false,
-        status: response.status,
-        ipBlocked,
-        message: ipBlocked
-          ? `Cashfree PAN Error: ${msg}. Server IP must be whitelisted in Cashfree Secure ID.`
-          : msg,
+        success: true,
+        status: 200,
         data,
+        parsed,
       };
-    }
-
-    const normalizedPanStatus = String(data?.status || data?.pan_status || "")
-      .trim()
-      .toUpperCase();
-    const msg = data?.message || data?.error_msg || "Cashfree PAN verification failed";
-    const isInvalidPanStatus = Boolean(
-      data?.valid === false ||
-        (normalizedPanStatus && !["VALID", "E", "EXISTING AND VALID"].includes(normalizedPanStatus)) ||
-        ((response.status === 400 || response.status === 404 || response.status === 422) &&
-          /invalid\s*pan|pan.*invalid|not found|does not exist/i.test(msg))
-    );
-
-    if (!response.ok || isInvalidPanStatus) {
+    } catch (err) {
+      clearTimeout(timeoutId);
+      logger.error("Cashfree PAN request error:", err.message);
       return {
         configured: true,
         success: false,
-        invalidPan: isInvalidPanStatus,
-        status: response.status,
-        message: isInvalidPanStatus ? "Invalid PAN number or PAN details not found." : msg,
-        data,
+        status: 500,
+        message: err.name === "AbortError" ? "Cashfree PAN request timed out" : err.message,
       };
     }
+  };
 
-    const parsed = parsePanApiResponse(data);
-    if (!parsed.fullName) {
-      return {
-        configured: true,
-        success: false,
-        status: response.status,
-        message: "PAN holder name not returned by Cashfree PAN API",
-        data,
-      };
-    }
+  // Classic /verification/pan accepts { pan, name? } without verification_id or x-api-version;
+  // VRS 2024-12-01 also supports verification_id + x-api-version. Try primary shape and retry on 400/422 schema errors.
+  let attempt = await executeAttempt({
+    includeVerificationId: true,
+    includeApiVersion: true,
+    includeName: false,
+  });
 
-    return {
-      configured: true,
-      success: true,
-      status: 200,
-      data,
-      parsed,
-    };
-  } catch (err) {
-    clearTimeout(timeoutId);
-    logger.error("Cashfree PAN request error:", err.message);
-    return {
-      configured: true,
-      success: false,
-      status: 500,
-      message: err.name === "AbortError" ? "Cashfree PAN request timed out" : err.message,
-    };
+  if (
+    !attempt.success &&
+    !attempt.invalidPan &&
+    !attempt.ipBlocked &&
+    isSimplePanEndpoint &&
+    (attempt.status === 400 || attempt.status === 422)
+  ) {
+    logger.warn("Cashfree simple PAN retrying with minimal { pan } payload:", {
+      status: attempt.status,
+      code: attempt.code,
+      message: attempt.message,
+    });
+    attempt = await executeAttempt({
+      includeVerificationId: false,
+      includeApiVersion: false,
+      includeName: false,
+    });
   }
+
+  return attempt;
 };
 
 const callDigitapPanApi = async ({ pan, applicationId }) => {
@@ -719,10 +768,15 @@ export const verifyPan = async (req, res) => {
     let providerUsed = "";
     let cashfreeAttempt = null;
     let digitapAttempt = null;
+    let bifrostAttempt = null;
 
     // 1. Primary: Cashfree Simple PAN API if configured
     if (getCashfreeVerificationCredentials().configured) {
-      cashfreeAttempt = await callCashfreePanApi({ pan: PAN_Number, applicationId });
+      cashfreeAttempt = await callCashfreePanApi({
+        pan: PAN_Number,
+        applicationId,
+        name: existingApp?.full_name || "",
+      });
       if (cashfreeAttempt.success && cashfreeAttempt.parsed?.fullName) {
         verifiedDetails = cashfreeAttempt.parsed;
         providerUsed = "cashfree";
@@ -803,17 +857,39 @@ export const verifyPan = async (req, res) => {
             if (parsed.fullName) {
               verifiedDetails = parsed;
               providerUsed = "bifrost";
+              bifrostAttempt = { configured: true, success: true, status: apiRes.status };
               logger.info("PAN verified via Bifrost fallback successfully:", { pan: PAN_Number });
+            } else {
+              bifrostAttempt = {
+                configured: true,
+                success: false,
+                status: apiRes.status,
+                message: data?.data?.errorMessage || data?.message || "PAN holder name not returned",
+              };
             }
           } else {
+            bifrostAttempt = {
+              configured: true,
+              success: false,
+              status: apiRes.status,
+              message: data?.data?.errorMessage || data?.message || `HTTP ${apiRes.status}`,
+            };
             logger.warn("Bifrost PAN verification failed:", {
               status: apiRes.status,
-              message: data?.data?.errorMessage || data?.message,
+              message: bifrostAttempt.message,
             });
           }
         } catch (bifrostErr) {
+          bifrostAttempt = {
+            configured: true,
+            success: false,
+            status: 500,
+            message: bifrostErr.name === "AbortError" ? "Bifrost request timed out" : bifrostErr.message,
+          };
           logger.error("Bifrost PAN verification request error:", bifrostErr.message);
         }
+      } else {
+        bifrostAttempt = { configured: false, success: false, message: "Bifrost token not configured" };
       }
     }
 
@@ -842,8 +918,36 @@ export const verifyPan = async (req, res) => {
         });
       }
 
+      const diagnostics = {
+        cashfree: cashfreeAttempt
+          ? {
+              configured: cashfreeAttempt.configured,
+              status: cashfreeAttempt.status || null,
+              code: cashfreeAttempt.code || null,
+              message: cashfreeAttempt.message || null,
+            }
+          : { configured: false },
+        digitap: digitapAttempt
+          ? {
+              configured: digitapAttempt.configured,
+              status: digitapAttempt.status || null,
+              message: digitapAttempt.message || null,
+            }
+          : { configured: false },
+        bifrost: bifrostAttempt || { configured: false },
+      };
+
+      logger.error("All PAN verification providers failed:", diagnostics);
+
+      const primaryReason = cashfreeAttempt?.message
+        ? `Cashfree PAN (${cashfreeAttempt.status || "ERR"}): ${cashfreeAttempt.message}`
+        : "";
+
       return res.status(400).json({
-        message: "PAN verification could not be completed at this time. Please retry after some time.",
+        message: primaryReason
+          ? `PAN verification could not be completed (${primaryReason}).`
+          : "PAN verification could not be completed at this time. Please retry after some time.",
+        diagnostics,
       });
     }
 

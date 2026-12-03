@@ -155,6 +155,35 @@ test("callCashfreePanApi supports Cashfree simple PAN API VALID and valid:false 
 
     assert.equal(simpleInvalid.success, false);
     assert.equal(simpleInvalid.invalidPan, true);
+
+    let callCount = 0;
+    const retryResult = await callCashfreePanApi({
+      pan: "OXYPS9565M",
+      applicationId: "WAQTMN-PD-018066",
+      name: "SWEETO SIBI",
+      fetchImpl: async (_url, options) => {
+        callCount += 1;
+        const body = JSON.parse(options.body);
+        if (callCount === 1) {
+          assert.ok(body.verification_id);
+          return new Response(
+            JSON.stringify({ message: "verification_id is not allowed", code: "invalid_request" }),
+            { status: 400, headers: { "Content-Type": "application/json" } }
+          );
+        }
+        assert.equal(body.verification_id, undefined);
+        assert.equal(body.pan, "OXYPS9565M");
+        assert.equal(body.name, undefined);
+        return new Response(
+          JSON.stringify({ valid: true, pan_status: "VALID", registered_name: "SWEETO SIBI" }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      },
+    });
+
+    assert.equal(callCount, 2);
+    assert.equal(retryResult.success, true);
+    assert.equal(retryResult.parsed.fullName, "SWEETO SIBI");
   } finally {
     if (prevId === undefined) delete process.env.CASHFREE_VERIFICATION_CLIENT_ID;
     else process.env.CASHFREE_VERIFICATION_CLIENT_ID = prevId;
