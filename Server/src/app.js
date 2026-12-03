@@ -284,7 +284,7 @@ app.get("/api/health/integrations", (req, res) => {
     cashfreePanConfigured,
     digitapConfigured,
     panProvider: cashfreePanConfigured
-      ? "cashfree_pan_360"
+      ? "cashfree_pan"
       : digitapConfigured
         ? "digitap"
         : "universe_bifrost",

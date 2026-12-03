@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   callCashfreePanApi,
+  getCashfreePanApiUrl,
   getCashfreeVerificationCredentials,
   parsePanApiResponse,
 } from "./pan.controller.js";
@@ -80,6 +81,87 @@ test("callCashfreePanApi sends expected headers and parses VALID response", asyn
     else process.env.CASHFREE_VERIFICATION_CLIENT_ID = prevId;
     if (prevSecret === undefined) delete process.env.CASHFREE_VERIFICATION_CLIENT_SECRET;
     else process.env.CASHFREE_VERIFICATION_CLIENT_SECRET = prevSecret;
+  }
+});
+
+test("getCashfreePanApiUrl switches /pan/advance to simple /pan endpoint by default", () => {
+  const prevUrl = process.env.CASHFREE_VERIFICATION_PAN_URL;
+  const prevFlag = process.env.CASHFREE_USE_PAN_360;
+
+  try {
+    process.env.CASHFREE_VERIFICATION_PAN_URL = "https://api.cashfree.com/verification/pan/advance";
+    delete process.env.CASHFREE_USE_PAN_360;
+    assert.equal(getCashfreePanApiUrl(), "https://api.cashfree.com/verification/pan");
+
+    process.env.CASHFREE_USE_PAN_360 = "true";
+    assert.equal(getCashfreePanApiUrl(), "https://api.cashfree.com/verification/pan/advance");
+  } finally {
+    if (prevUrl === undefined) delete process.env.CASHFREE_VERIFICATION_PAN_URL;
+    else process.env.CASHFREE_VERIFICATION_PAN_URL = prevUrl;
+    if (prevFlag === undefined) delete process.env.CASHFREE_USE_PAN_360;
+    else process.env.CASHFREE_USE_PAN_360 = prevFlag;
+  }
+});
+
+test("callCashfreePanApi supports Cashfree simple PAN API VALID and valid:false responses", async () => {
+  const prevId = process.env.CASHFREE_VERIFICATION_CLIENT_ID;
+  const prevSecret = process.env.CASHFREE_VERIFICATION_CLIENT_SECRET;
+  const prevUrl = process.env.CASHFREE_VERIFICATION_PAN_URL;
+
+  process.env.CASHFREE_VERIFICATION_CLIENT_ID = "CF_TEST_CLIENT";
+  process.env.CASHFREE_VERIFICATION_CLIENT_SECRET = "cfsk_test_secret";
+  process.env.CASHFREE_VERIFICATION_PAN_URL = "https://api.cashfree.com/verification/pan";
+
+  try {
+    let capturedUrl = "";
+    const simpleValid = await callCashfreePanApi({
+      pan: "OXYPS9565M",
+      applicationId: "WAQTMN-PD-018066",
+      fetchImpl: async (url) => {
+        capturedUrl = String(url);
+        return new Response(
+          JSON.stringify({
+            pan: "OXYPS9565M",
+            type: "Individual",
+            reference_id: 161,
+            registered_name: "SWEETO SIBI",
+            valid: true,
+            pan_status: "VALID",
+            message: "PAN verified successfully",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      },
+    });
+
+    assert.equal(capturedUrl, "https://api.cashfree.com/verification/pan");
+    assert.equal(simpleValid.success, true);
+    assert.equal(simpleValid.parsed.fullName, "SWEETO SIBI");
+
+    const simpleInvalid = await callCashfreePanApi({
+      pan: "ABCDE1234Z",
+      applicationId: "WAQTMN-PD-000001",
+      fetchImpl: async () =>
+        new Response(
+          JSON.stringify({
+            pan: "ABCDE1234Z",
+            valid: false,
+            pan_status: "INVALID",
+            message: "PAN not found",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        ),
+    });
+
+    assert.equal(simpleInvalid.success, false);
+    assert.equal(simpleInvalid.invalidPan, true);
+  } finally {
+    if (prevId === undefined) delete process.env.CASHFREE_VERIFICATION_CLIENT_ID;
+    else process.env.CASHFREE_VERIFICATION_CLIENT_ID = prevId;
+    if (prevSecret === undefined) delete process.env.CASHFREE_VERIFICATION_CLIENT_SECRET;
+    else process.env.CASHFREE_VERIFICATION_CLIENT_SECRET = prevSecret;
+    if (prevUrl === undefined) delete process.env.CASHFREE_VERIFICATION_PAN_URL;
+    else process.env.CASHFREE_VERIFICATION_PAN_URL = prevUrl;
   }
 });
 

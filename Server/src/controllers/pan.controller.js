@@ -302,13 +302,25 @@ export const getCashfreeVerificationCredentials = () => {
   };
 };
 
-export const callCashfreePanApi = async ({ pan, applicationId, fetchImpl = fetch }) => {
-  const { configured, clientId, clientSecret } = getCashfreeVerificationCredentials();
-  const apiUrl = String(
+export const getCashfreePanApiUrl = () => {
+  const configuredUrl = String(
     process.env.CASHFREE_VERIFICATION_PAN_URL ||
       CASHFREE_VERIFICATION_PAN_URL ||
-      "https://api.cashfree.com/verification/pan/advance"
-  ).trim();
+      "https://api.cashfree.com/verification/pan"
+  )
+    .trim()
+    .replace(/\/$/, "");
+
+  if (process.env.CASHFREE_USE_PAN_360 === "true") {
+    return configuredUrl;
+  }
+
+  return configuredUrl.replace(/\/pan\/advance$/i, "/pan");
+};
+
+export const callCashfreePanApi = async ({ pan, applicationId, fetchImpl = fetch }) => {
+  const { configured, clientId, clientSecret } = getCashfreeVerificationCredentials();
+  const apiUrl = getCashfreePanApiUrl();
   const apiVersion = String(
     process.env.CASHFREE_VERIFICATION_API_VERSION ||
       CASHFREE_VERIFICATION_API_VERSION ||
@@ -327,7 +339,7 @@ export const callCashfreePanApi = async ({ pan, applicationId, fetchImpl = fetch
     .replace(/[^a-zA-Z0-9_-]/g, "_")
     .slice(0, 50);
 
-  logger.info("Cashfree PAN 360 verification requested", {
+  logger.info("Cashfree PAN verification requested", {
     pan,
     applicationId,
     apiUrl,
@@ -354,7 +366,7 @@ export const callCashfreePanApi = async ({ pan, applicationId, fetchImpl = fetch
 
     clearTimeout(timeoutId);
     const text = await response.text();
-    logger.debug("Cashfree PAN 360 response received:", {
+    logger.debug("Cashfree PAN response received:", {
       status: response.status,
       contentLength: text.length,
     });
@@ -387,10 +399,13 @@ export const callCashfreePanApi = async ({ pan, applicationId, fetchImpl = fetch
       };
     }
 
-    const normalizedPanStatus = String(data?.status || "").trim().toUpperCase();
+    const normalizedPanStatus = String(data?.status || data?.pan_status || "")
+      .trim()
+      .toUpperCase();
     const msg = data?.message || data?.error_msg || "Cashfree PAN verification failed";
     const isInvalidPanStatus = Boolean(
-      (normalizedPanStatus && normalizedPanStatus !== "VALID") ||
+      data?.valid === false ||
+        (normalizedPanStatus && !["VALID", "E", "EXISTING AND VALID"].includes(normalizedPanStatus)) ||
         ((response.status === 400 || response.status === 404 || response.status === 422) &&
           /invalid\s*pan|pan.*invalid|not found|does not exist/i.test(msg))
     );
@@ -412,7 +427,7 @@ export const callCashfreePanApi = async ({ pan, applicationId, fetchImpl = fetch
         configured: true,
         success: false,
         status: response.status,
-        message: "PAN holder name not returned by Cashfree PAN 360",
+        message: "PAN holder name not returned by Cashfree PAN API",
         data,
       };
     }
@@ -426,7 +441,7 @@ export const callCashfreePanApi = async ({ pan, applicationId, fetchImpl = fetch
     };
   } catch (err) {
     clearTimeout(timeoutId);
-    logger.error("Cashfree PAN 360 request error:", err.message);
+    logger.error("Cashfree PAN request error:", err.message);
     return {
       configured: true,
       success: false,
@@ -705,19 +720,19 @@ export const verifyPan = async (req, res) => {
     let cashfreeAttempt = null;
     let digitapAttempt = null;
 
-    // 1. Primary: Cashfree PAN 360 if configured
+    // 1. Primary: Cashfree Simple PAN API if configured
     if (getCashfreeVerificationCredentials().configured) {
       cashfreeAttempt = await callCashfreePanApi({ pan: PAN_Number, applicationId });
       if (cashfreeAttempt.success && cashfreeAttempt.parsed?.fullName) {
         verifiedDetails = cashfreeAttempt.parsed;
         providerUsed = "cashfree";
-        logger.info("PAN verified via Cashfree PAN 360 successfully:", { pan: PAN_Number });
+        logger.info("PAN verified via Cashfree successfully:", { pan: PAN_Number });
       } else if (cashfreeAttempt.invalidPan) {
         return res.status(400).json({
           message: cashfreeAttempt.message || "Invalid PAN number or PAN details not found.",
         });
       } else {
-        logger.warn("Cashfree PAN 360 verification did not succeed, checking fallback:", {
+        logger.warn("Cashfree PAN verification did not succeed, checking fallback:", {
           message: cashfreeAttempt.message,
           status: cashfreeAttempt.status,
           ipBlocked: cashfreeAttempt.ipBlocked,

@@ -119,8 +119,13 @@ export const CASHFREE_VERIFICATION_BASE_URL = trimTrailingSlash(
       ? "https://sandbox.cashfree.com/verification"
       : "https://api.cashfree.com/verification"),
 );
-export const CASHFREE_VERIFICATION_PAN_URL =
+const rawCashfreeVerificationPanUrl = trimTrailingSlash(
   process.env.CASHFREE_VERIFICATION_PAN_URL ||
-  `${CASHFREE_VERIFICATION_BASE_URL}/pan/advance`;
+    `${CASHFREE_VERIFICATION_BASE_URL}/pan`,
+);
+export const CASHFREE_VERIFICATION_PAN_URL =
+  process.env.CASHFREE_USE_PAN_360 === "true"
+    ? rawCashfreeVerificationPanUrl
+    : rawCashfreeVerificationPanUrl.replace(/\/pan\/advance$/i, "/pan");
 export const CASHFREE_VERIFICATION_API_VERSION =
   process.env.CASHFREE_VERIFICATION_API_VERSION || "2024-12-01";
