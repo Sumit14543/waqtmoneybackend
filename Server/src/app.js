@@ -179,6 +179,12 @@ const sensitiveLimiter = createRateLimiter({
   max: isProduction ? 30 : 200,
   message: "Too many verification attempts. Please try again after a few minutes.",
 });
+const panVerifyLimiter = createRateLimiter({
+  name: "panVerify",
+  windowMs: 15 * 60 * 1000,
+  max: isProduction ? 10 : 200,
+  message: "Too many PAN verification attempts. Please try again after 15 minutes.",
+});
 const paymentLimiter = createRateLimiter({
   name: "payment",
   windowMs: 15 * 60 * 1000,
@@ -322,8 +328,6 @@ app.use(
     "/admin/send-otp",
     "/api/admin/verify-otp",
     "/admin/verify-otp",
-    "/api/pan/verify",
-    "/pan/verify",
     "/api/pan/skip",
     "/pan/skip",
     "/api/aadhaar",
@@ -332,6 +336,14 @@ app.use(
     "/react-aadhaar",
   ],
   sensitiveLimiter,
+);
+
+app.use(
+  [
+    "/api/pan/verify",
+    "/pan/verify",
+  ],
+  panVerifyLimiter,
 );
 
 // Payment Operations Limiter

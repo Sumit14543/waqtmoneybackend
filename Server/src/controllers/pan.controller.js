@@ -669,17 +669,81 @@ const savePanVerification = async ({ applicationId, pan, fullName, dob, uanNumbe
 };
 
 const panAppAttemptBuckets = new Map();
+const panNumberAttemptBuckets = new Map();
+const panMobileAttemptBuckets = new Map();
 const MAX_PAN_ATTEMPTS_PER_APP = 3;
+const MAX_PAN_ATTEMPTS_PER_PAN = 2;
+const MAX_PAN_ATTEMPTS_PER_MOBILE = 3;
 const PAN_APP_WINDOW_MS = 15 * 60 * 1000;
+const PAN_LONG_WINDOW_MS = 60 * 60 * 1000;
+
+export const checkRateLimitBucket = (buckets, key, maxAttempts, windowMs, now = Date.now()) => {
+  if (!key) return { allowed: true, retryAfter: 0 };
+
+  const entry = buckets.get(key);
+  if (entry && entry.resetAt > now && entry.count >= maxAttempts) {
+    return {
+      allowed: false,
+      retryAfter: Math.max(1, Math.ceil((entry.resetAt - now) / 1000)),
+    };
+  }
+
+  return { allowed: true, retryAfter: 0 };
+};
+
+export const incrementRateLimitBucket = (buckets, key, windowMs, now = Date.now()) => {
+  if (!key) return;
+
+  const entry = buckets.get(key);
+  if (!entry || entry.resetAt <= now) {
+    buckets.set(key, { count: 1, resetAt: now + windowMs });
+  } else {
+    entry.count += 1;
+  }
+};
+
+const pruneExpiredBuckets = (buckets, now) => {
+  for (const [key, bucket] of buckets.entries()) {
+    if (bucket.resetAt <= now) {
+      buckets.delete(key);
+    }
+  }
+};
 
 setInterval(() => {
   const now = Date.now();
-  for (const [key, bucket] of panAppAttemptBuckets.entries()) {
-    if (bucket.resetAt <= now) {
-      panAppAttemptBuckets.delete(key);
-    }
-  }
+  pruneExpiredBuckets(panAppAttemptBuckets, now);
+  pruneExpiredBuckets(panNumberAttemptBuckets, now);
+  pruneExpiredBuckets(panMobileAttemptBuckets, now);
 }, 5 * 60 * 1000).unref();
+
+const findRecentlyVerifiedPanInDb = async (panNumber) => {
+  if (!panNumber) return null;
+
+  try {
+    await ensureApplicationColumns([
+      ["uan_number", "varchar(20) NULL"],
+      ["pan_aadhaar_masked", "varchar(20) NULL"],
+    ]);
+
+    const [rows] = await db.execute(
+      `SELECT full_name, dob, uan_number, pan_aadhaar_masked
+       FROM ${APPLICATION_TABLE}
+       WHERE pan_number = ?
+         AND full_name IS NOT NULL
+         AND TRIM(full_name) <> ''
+         AND last_activity_at >= DATE_SUB(NOW(), INTERVAL 7 DAY)
+       ORDER BY id DESC
+       LIMIT 1`,
+      [panNumber]
+    );
+
+    return rows[0] || null;
+  } catch (err) {
+    logger.warn("Recent verified PAN cache lookup warning:", err.message);
+    return null;
+  }
+};
 
 const sendPanVerificationResponse = (res, {
   pan,
@@ -726,13 +790,17 @@ export const verifyPan = async (req, res) => {
     return res.status(400).json({ message: "Application session ID is required" });
   }
 
-  // Rate limit: Max 3 PAN verification attempts per application ID per 15 minutes
   const now = Date.now();
-  const attemptKey = `app:${applicationId}`;
-  const appAttempts = panAppAttemptBuckets.get(attemptKey);
-  if (appAttempts && appAttempts.resetAt > now && appAttempts.count >= MAX_PAN_ATTEMPTS_PER_APP) {
-    const retryAfter = Math.max(1, Math.ceil((appAttempts.resetAt - now) / 1000));
-    res.setHeader("Retry-After", String(retryAfter));
+  const initialAppKey = `app:${applicationId}`;
+  const initialAppLimit = checkRateLimitBucket(
+    panAppAttemptBuckets,
+    initialAppKey,
+    MAX_PAN_ATTEMPTS_PER_APP,
+    PAN_APP_WINDOW_MS,
+    now
+  );
+  if (!initialAppLimit.allowed) {
+    res.setHeader("Retry-After", String(initialAppLimit.retryAfter));
     return res.status(429).json({
       success: false,
       message: "Too many PAN verification attempts for this application. Please try again after 15 minutes.",
@@ -742,9 +810,14 @@ export const verifyPan = async (req, res) => {
   // Validate application state in database before invoking 3rd party paid API
   let existingApp = null;
   try {
+    await ensureApplicationColumns([
+      ["uan_number", "varchar(20) NULL"],
+      ["pan_aadhaar_masked", "varchar(20) NULL"],
+    ]);
+
     const lookup = buildApplicationLookup(applicationId);
     const [appRows] = await db.execute(
-      `SELECT id, application_id, mobile, pan_number, current_step, dob, full_name
+      `SELECT id, application_id, mobile, pan_number, current_step, dob, full_name, uan_number, pan_aadhaar_masked
        FROM ${APPLICATION_TABLE}
        WHERE ${lookup.clause}
        LIMIT 1`,
@@ -769,13 +842,6 @@ export const verifyPan = async (req, res) => {
         message: "A different PAN is already linked to this application.",
       });
     }
-
-    // Count this attempt for this application
-    if (!appAttempts || appAttempts.resetAt <= now) {
-      panAppAttemptBuckets.set(attemptKey, { count: 1, resetAt: now + PAN_APP_WINDOW_MS });
-    } else {
-      appAttempts.count += 1;
-    }
   } catch (dbErr) {
     logger.warn("Pre-verification application check warning:", dbErr.message);
   }
@@ -788,6 +854,91 @@ export const verifyPan = async (req, res) => {
       loanType: "payday",
       loan_type: "payday",
     });
+
+    // Return cached verified details on the same application without re-hitting paid APIs
+    if (existingApp?.pan_number === PAN_Number && String(existingApp.full_name || "").trim()) {
+      logger.info("Returning cached PAN verification for existing application:", {
+        applicationId: existingApp.application_id || applicationId,
+        pan: PAN_Number,
+      });
+      return sendPanVerificationResponse(res, {
+        pan: PAN_Number,
+        fullName: existingApp.full_name,
+        dob: existingApp.dob ? formatDate(existingApp.dob) : "",
+        uanNumber: existingApp.uan_number || "",
+        aadhaarMasked: existingApp.pan_aadhaar_masked || "",
+        provider: "cache",
+      });
+    }
+
+    // Reuse recently verified PAN from DB (within 7 days) so repeated applications don't re-bill Cashfree
+    const recentVerifiedPan = await findRecentlyVerifiedPanInDb(PAN_Number);
+    if (recentVerifiedPan?.full_name) {
+      const cachedDob = recentVerifiedPan.dob ? formatDate(recentVerifiedPan.dob) : null;
+      const cachedUan = recentVerifiedPan.uan_number || existingApp?.uan_number || "";
+      const cachedAadhaarMasked = recentVerifiedPan.pan_aadhaar_masked || "";
+
+      if (applicationId) {
+        await savePanVerification({
+          applicationId,
+          pan: PAN_Number,
+          fullName: recentVerifiedPan.full_name,
+          dob: cachedDob,
+          uanNumber: cachedUan,
+          aadhaarMasked: cachedAadhaarMasked,
+        });
+      }
+
+      logger.info("Returning recently verified PAN from DB cache:", {
+        applicationId: existingApp?.application_id || applicationId,
+        pan: PAN_Number,
+      });
+
+      return sendPanVerificationResponse(res, {
+        pan: PAN_Number,
+        fullName: recentVerifiedPan.full_name,
+        dob: cachedDob || "",
+        uanNumber: cachedUan,
+        aadhaarMasked: cachedAadhaarMasked,
+        provider: "cache",
+      });
+    }
+
+    // Enforce multi-key rate limits (application, PAN number, and mobile) before calling paid 3rd-party APIs
+    const canonicalAppKey = `app:${existingApp?.application_id || applicationId}`;
+    const panLimitKey = `pan:${PAN_Number}`;
+    const mobileLimitKey = existingApp?.mobile ? `mobile:${existingApp.mobile}` : "";
+
+    const limitChecks = [
+      {
+        check: checkRateLimitBucket(panAppAttemptBuckets, canonicalAppKey, MAX_PAN_ATTEMPTS_PER_APP, PAN_APP_WINDOW_MS, now),
+        message: "Too many PAN verification attempts for this application. Please try again after 15 minutes.",
+      },
+      {
+        check: checkRateLimitBucket(panNumberAttemptBuckets, panLimitKey, MAX_PAN_ATTEMPTS_PER_PAN, PAN_LONG_WINDOW_MS, now),
+        message: "Too many PAN verification attempts for this PAN number. Please try again after 1 hour.",
+      },
+      {
+        check: checkRateLimitBucket(panMobileAttemptBuckets, mobileLimitKey, MAX_PAN_ATTEMPTS_PER_MOBILE, PAN_LONG_WINDOW_MS, now),
+        message: "Too many PAN verification attempts for this mobile number. Please try again after 1 hour.",
+      },
+    ];
+
+    const blockedLimit = limitChecks.find((item) => !item.check.allowed);
+    if (blockedLimit) {
+      res.setHeader("Retry-After", String(blockedLimit.check.retryAfter));
+      return res.status(429).json({
+        success: false,
+        message: blockedLimit.message,
+      });
+    }
+
+    incrementRateLimitBucket(panAppAttemptBuckets, canonicalAppKey, PAN_APP_WINDOW_MS, now);
+    if (canonicalAppKey !== initialAppKey) {
+      incrementRateLimitBucket(panAppAttemptBuckets, initialAppKey, PAN_APP_WINDOW_MS, now);
+    }
+    incrementRateLimitBucket(panNumberAttemptBuckets, panLimitKey, PAN_LONG_WINDOW_MS, now);
+    incrementRateLimitBucket(panMobileAttemptBuckets, mobileLimitKey, PAN_LONG_WINDOW_MS, now);
 
     let verifiedDetails = null;
     let providerUsed = "";

@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   callCashfreePanApi,
+  checkRateLimitBucket,
   getCashfreePanApiUrl,
   getCashfreeVerificationCredentials,
+  incrementRateLimitBucket,
   parsePanApiResponse,
 } from "./pan.controller.js";
 
@@ -263,4 +265,24 @@ test("callCashfreePanApi flags INVALID PAN status and 403 IP block separately", 
     if (prevSecret === undefined) delete process.env.CASHFREE_VERIFICATION_CLIENT_SECRET;
     else process.env.CASHFREE_VERIFICATION_CLIENT_SECRET = prevSecret;
   }
+});
+
+test("checkRateLimitBucket enforces per-PAN and per-mobile quotas across windows", () => {
+  const buckets = new Map();
+  const key = "pan:FCIPP2317A";
+  const windowMs = 60 * 60 * 1000;
+  const start = 1_700_000_000_000;
+
+  assert.equal(checkRateLimitBucket(buckets, key, 2, windowMs, start).allowed, true);
+  incrementRateLimitBucket(buckets, key, windowMs, start);
+
+  assert.equal(checkRateLimitBucket(buckets, key, 2, windowMs, start + 1000).allowed, true);
+  incrementRateLimitBucket(buckets, key, windowMs, start + 1000);
+
+  const blocked = checkRateLimitBucket(buckets, key, 2, windowMs, start + 2000);
+  assert.equal(blocked.allowed, false);
+  assert.ok(blocked.retryAfter > 0);
+
+  // Resets after window expires
+  assert.equal(checkRateLimitBucket(buckets, key, 2, windowMs, start + windowMs + 1).allowed, true);
 });
