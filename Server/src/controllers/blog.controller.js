@@ -80,7 +80,14 @@ export const createBlog = async (req, res) => {
       });
     }
 
-    const cleanSlug = slug.toLowerCase().trim().replace(/[^a-z0-9-]/g, "-");
+    const cleanSlug = slug
+      .toLowerCase()
+      .trim()
+      .replace(/^\/?(?:blogs?\/)+/, "")
+      .replace(/^blog-/, "")
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "");
     const image = req.file ? `/uploads/${req.file.filename}` : "/blog-assets/blog-1-personal-loan-guide.webp";
     const blogStatus = status || "ACTIVE";
     const read = readTime || `${Math.max(1, Math.ceil(content.split(/\s+/).length / 200))} Min Read`;
@@ -94,7 +101,7 @@ export const createBlog = async (req, res) => {
           excerpt,
           content,
           image,
-          author || "Waqt Money Team",
+          author || "Waqt Finance Credit & Editorial Desk",
           category || "Personal Loan",
           blogStatus,
           read,
@@ -160,7 +167,16 @@ export const updateBlog = async (req, res) => {
     const { title, slug, category, author, excerpt, content, readTime, status } = req.body;
 
     const image = req.file ? `/uploads/${req.file.filename}` : undefined;
-    const cleanSlug = slug ? slug.toLowerCase().trim().replace(/[^a-z0-9-]/g, "-") : undefined;
+    const cleanSlug = slug
+      ? slug
+          .toLowerCase()
+          .trim()
+          .replace(/^\/?(?:blogs?\/)+/, "")
+          .replace(/^blog-/, "")
+          .replace(/[^a-z0-9-]+/g, "-")
+          .replace(/-+/g, "-")
+          .replace(/^-|-$/g, "")
+      : undefined;
 
     // Update in local memory
     const locIdx = localBlogs.findIndex((b) => String(b.id) === String(id));
