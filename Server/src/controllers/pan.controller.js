@@ -121,6 +121,16 @@ const findValueByKeys = (source, keys) => {
 const formatDate = (date) => {
   if (!date) return "";
 
+  if (date instanceof Date) {
+    if (Number.isNaN(date.getTime()) || date.getFullYear() < 1900) {
+      return "";
+    }
+    const year = String(date.getFullYear());
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return `${year}-${month}-${day}`;
+  }
+
   const rawDate = String(date).trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(rawDate)) return rawDate;
   if (/^\d{2}[-/]\d{2}[-/]\d{4}$/.test(rawDate)) {
@@ -864,7 +874,7 @@ export const verifyPan = async (req, res) => {
       return sendPanVerificationResponse(res, {
         pan: PAN_Number,
         fullName: existingApp.full_name,
-        dob: existingApp.dob ? formatDate(existingApp.dob) : "",
+        dob: "",
         uanNumber: existingApp.uan_number || "",
         aadhaarMasked: existingApp.pan_aadhaar_masked || "",
         provider: "cache",
@@ -874,7 +884,6 @@ export const verifyPan = async (req, res) => {
     // Reuse recently verified PAN from DB (within 7 days) so repeated applications don't re-bill Cashfree
     const recentVerifiedPan = await findRecentlyVerifiedPanInDb(PAN_Number);
     if (recentVerifiedPan?.full_name) {
-      const cachedDob = recentVerifiedPan.dob ? formatDate(recentVerifiedPan.dob) : null;
       const cachedUan = recentVerifiedPan.uan_number || existingApp?.uan_number || "";
       const cachedAadhaarMasked = recentVerifiedPan.pan_aadhaar_masked || "";
 
@@ -883,7 +892,7 @@ export const verifyPan = async (req, res) => {
           applicationId,
           pan: PAN_Number,
           fullName: recentVerifiedPan.full_name,
-          dob: cachedDob,
+          dob: null,
           uanNumber: cachedUan,
           aadhaarMasked: cachedAadhaarMasked,
         });
@@ -897,7 +906,7 @@ export const verifyPan = async (req, res) => {
       return sendPanVerificationResponse(res, {
         pan: PAN_Number,
         fullName: recentVerifiedPan.full_name,
-        dob: cachedDob || "",
+        dob: "",
         uanNumber: cachedUan,
         aadhaarMasked: cachedAadhaarMasked,
         provider: "cache",
@@ -1160,7 +1169,7 @@ export const verifyPan = async (req, res) => {
       gender: gender || null,
     });
 
-    const finalDob = dob || (existingApp?.dob ? formatDate(existingApp.dob) : "") || null;
+    const finalDob = dob || null;
     const finalFullName = fullName || existingApp?.full_name || "";
 
     if (!finalFullName) {
