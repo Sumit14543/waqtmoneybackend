@@ -652,13 +652,13 @@ const savePanVerification = async ({ applicationId, pan, fullName, dob, uanNumbe
     `UPDATE ${APPLICATION_TABLE}
      SET pan_number = ?,
          full_name = ?,
-         dob = ?,
+         dob = COALESCE(?, dob),
          uan_number = COALESCE(?, uan_number),
          pan_aadhaar_masked = ?,
          current_step = 'pan_verify',
          last_activity_at = NOW()
      WHERE ${lookup.clause}`,
-    [pan, fullName, dob, uanNumber || null, aadhaarMasked || null, ...lookup.values]
+    [pan, fullName, dob || null, uanNumber || null, aadhaarMasked || null, ...lookup.values]
   );
 
   if (result.affectedRows === 0) {
@@ -1009,7 +1009,7 @@ export const verifyPan = async (req, res) => {
       gender: gender || null,
     });
 
-    const finalDob = dob || (existingApp?.dob ? formatDate(existingApp.dob) : "") || "1995-01-01";
+    const finalDob = dob || (existingApp?.dob ? formatDate(existingApp.dob) : "") || null;
     const finalFullName = fullName || existingApp?.full_name || "";
 
     if (!finalFullName) {
@@ -1030,7 +1030,7 @@ export const verifyPan = async (req, res) => {
     return sendPanVerificationResponse(res, {
       pan: PAN_Number,
       fullName: finalFullName,
-      dob: finalDob,
+      dob: finalDob || "",
       fatherName,
       gender,
       uanNumber,

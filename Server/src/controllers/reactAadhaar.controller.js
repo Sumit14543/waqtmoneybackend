@@ -517,7 +517,7 @@ const markAadhaarVerified = async (application, details = {}) => {
      SET aadhaar_verified = 1,
          aadhaar_masked = ?,
          full_name = COALESCE(NULLIF(full_name, ''), ?),
-         dob = COALESCE(dob, ?),
+         dob = COALESCE(?, dob),
          city = COALESCE(NULLIF(city, ''), ?),
          pincode = COALESCE(NULLIF(pincode, ''), ?),
          father_name = COALESCE(NULLIF(father_name, ''), ?),
