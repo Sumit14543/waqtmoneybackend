@@ -81,6 +81,7 @@ jobs:
       - name: Deploy Backend Files
         run: |
           rsync -avz --delete \
+            --exclude=.htaccess \
             --exclude=node_modules \
             --exclude=.git \
             --exclude=.github \

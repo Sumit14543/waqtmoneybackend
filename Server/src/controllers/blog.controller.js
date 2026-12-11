@@ -4,38 +4,70 @@ import { mockBlogsSeed } from "../configs/mockBlogs.js";
 let localBlogs = [...mockBlogsSeed.map((b, idx) => ({ id: idx + 1, ...b, status: "ACTIVE" }))];
 
 export const getBlogs = async (req, res) => {
-  try {
-    const [blogs] = await db.query(
-      "SELECT * FROM waqt_money_blogs ORDER BY id DESC"
-    );
-    const cleanedBlogs = (blogs || []).map((b) => ({
-      ...b,
+  const includeContent = req.query?.includeContent === "true";
+  const formatBlogSummary = (b) => {
+    const item = {
+      id: b.id,
+      slug: b.slug,
+      title: b.title,
+      excerpt: b.excerpt,
+      image: b.image ? b.image : "/blog-assets/blog-1-personal-loan-guide.webp",
+      author: b.author,
+      category: b.category,
+      created_at: b.created_at,
       readTime: b.read_time || b.readTime || "5 Min Read",
       status: b.status || "ACTIVE",
-      image: b.image ? b.image : "/blog-assets/blog-1-personal-loan-guide.webp"
-    }));
+    };
+    if (includeContent && b.content !== undefined) {
+      item.content = b.content;
+    }
+    return item;
+  };
+
+  try {
+    const query = includeContent
+      ? "SELECT * FROM waqt_money_blogs ORDER BY id DESC"
+      : "SELECT id, slug, title, excerpt, image, author, category, created_at, status, read_time FROM waqt_money_blogs ORDER BY id DESC";
+    const [blogs] = await db.query(query);
+    const cleanedBlogs = (blogs || []).map(formatBlogSummary);
     return res.status(200).json({
       success: true,
-      blogs: cleanedBlogs.length > 0 ? cleanedBlogs : localBlogs,
+      blogs: cleanedBlogs.length > 0 ? cleanedBlogs : localBlogs.map(formatBlogSummary),
     });
   } catch (error) {
     return res.status(200).json({
       success: true,
-      blogs: localBlogs,
+      blogs: localBlogs.map(formatBlogSummary),
     });
   }
 };
 
 export const getBlogBySlug = async (req, res) => {
   try {
-    const { slug } = req.params;
+    const rawParam = decodeURIComponent(String(req.params.slug || "")).trim();
+    const normalizedSlug = rawParam
+      .toLowerCase()
+      .replace(/^\/?(?:blogs?\/)+/, "")
+      .replace(/^\/+|\/+$/g, "")
+      .replace(/[\s_]+/g, "-");
+    const numericId = /^\d+$/.test(rawParam) ? Number(rawParam) : -1;
+
     const [rows] = await db.query(
-      "SELECT * FROM waqt_money_blogs WHERE slug = ? OR id = ?",
-      [slug, isNaN(Number(slug)) ? -1 : Number(slug)]
+      `SELECT * FROM waqt_money_blogs
+       WHERE LOWER(TRIM(BOTH '/' FROM slug)) = ?
+          OR LOWER(TRIM(slug)) = ?
+          OR id = ?
+       LIMIT 1`,
+      [normalizedSlug, rawParam.toLowerCase(), numericId]
     );
 
     if (rows.length === 0) {
-      const found = localBlogs.find((b) => b.slug === slug || String(b.id) === String(slug));
+      const found = localBlogs.find(
+        (b) =>
+          b.slug === normalizedSlug ||
+          b.slug === rawParam ||
+          String(b.id) === String(rawParam)
+      );
       if (found) {
         return res.status(200).json({ success: true, blog: found });
       }
@@ -115,7 +147,7 @@ export const createBlog = async (req, res) => {
         excerpt,
         content,
         image,
-        author: author || "Waqt Money Team",
+        author: author || "Waqt Finance Credit & Editorial Desk",
         category: category || "Personal Loan",
         readTime: read,
         status: blogStatus,
@@ -130,26 +162,41 @@ export const createBlog = async (req, res) => {
         blogId: result.insertId,
       });
     } catch (dbErr) {
-      const newBlog = {
-        id: Date.now(),
-        slug: cleanSlug,
-        title,
-        excerpt,
-        content,
-        image,
-        author: author || "Waqt Money Team",
-        category: category || "Personal Loan",
-        readTime: read,
-        status: blogStatus,
-        created_at: new Date().toISOString()
-      };
-      localBlogs.unshift(newBlog);
+      const isDuplicate = dbErr?.code === "ER_DUP_ENTRY" || String(dbErr?.message || "").includes("Duplicate entry");
+      const isMockUnavailable =
+        process.env.NODE_ENV !== "production" &&
+        process.env.APP_ENV !== "production" &&
+        (dbErr?.code === "ECONNREFUSED" || dbErr?.code === "EACCES" || dbErr?.fatal === true);
 
-      return res.status(201).json({
-        success: true,
-        message: "Blog created successfully",
-        blog: newBlog,
-        blogId: newBlog.id,
+      if (isMockUnavailable) {
+        const newBlog = {
+          id: Date.now(),
+          slug: cleanSlug,
+          title,
+          excerpt,
+          content,
+          image,
+          author: author || "Waqt Finance Credit & Editorial Desk",
+          category: category || "Personal Loan",
+          readTime: read,
+          status: blogStatus,
+          created_at: new Date().toISOString()
+        };
+        localBlogs.unshift(newBlog);
+
+        return res.status(201).json({
+          success: true,
+          message: "Blog created successfully",
+          blog: newBlog,
+          blogId: newBlog.id,
+        });
+      }
+
+      return res.status(isDuplicate ? 409 : 500).json({
+        success: false,
+        message: isDuplicate
+          ? `A blog with slug "${cleanSlug}" already exists.`
+          : `Database error creating blog: ${dbErr.message}`,
       });
     }
   } catch (error) {
