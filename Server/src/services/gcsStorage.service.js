@@ -297,15 +297,17 @@ export const validateStagedFileMagicBytes = async (filePath, kind = "document") 
   };
 };
 
-export const normalizeUploadRelativePath = (rawPath) => {
+export const normalizeUploadRelativePath = (rawPath, { decodeUri = true } = {}) => {
   const text = String(rawPath || "").trim();
   if (!text || text.includes("\0")) return null;
 
   let decoded = text;
-  try {
-    decoded = decodeURIComponent(text);
-  } catch {
-    return null;
+  if (decodeUri) {
+    try {
+      decoded = decodeURIComponent(text.replace(/%(?![0-9a-fA-F]{2})/g, "%25"));
+    } catch {
+      return null;
+    }
   }
 
   if (!decoded || decoded.includes("\0") || decoded.includes("\\")) {
@@ -319,7 +321,7 @@ export const normalizeUploadRelativePath = (rawPath) => {
   if (segments.length === 0) return null;
 
   for (const segment of segments) {
-    if (segment === "." || segment === ".." || segment.startsWith(".") || segment.includes("..")) {
+    if (segment === "." || segment === ".." || segment.startsWith(".")) {
       return null;
     }
   }
@@ -327,8 +329,8 @@ export const normalizeUploadRelativePath = (rawPath) => {
   return segments.join("/");
 };
 
-export const buildGcsObjectName = (relativePath) => {
-  const safeRelative = normalizeUploadRelativePath(relativePath);
+export const buildGcsObjectName = (relativePath, { decodeUri = true } = {}) => {
+  const safeRelative = normalizeUploadRelativePath(relativePath, { decodeUri });
   if (!safeRelative) {
     throw createUploadError("Invalid upload path", 400);
   }
@@ -374,13 +376,14 @@ export const uploadToGCS = async (
   filePath,
   {
     relativePath,
+    decodeUri = false,
     contentType,
     size,
     metadata = {},
   } = {},
 ) => {
   const bucket = getGcsBucket();
-  const objectName = buildGcsObjectName(relativePath || path.basename(filePath));
+  const objectName = buildGcsObjectName(relativePath || path.basename(filePath), { decodeUri });
   const stats = size !== undefined ? { size } : await fsp.stat(filePath);
   const resolvedContentType = contentType || getMimeTypeForFilename(objectName);
   const resumable = stats.size >= NON_RESUMABLE_THRESHOLD_BYTES;

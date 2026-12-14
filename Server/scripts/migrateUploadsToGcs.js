@@ -206,11 +206,12 @@ export const runMigration = async ({
     let lastProgressAt = Date.now();
 
     const processOne = async ({ fullPath, relativePath }) => {
-      const objectName = prefixOverride
-        ? `${prefix.replace(/^\/+|\/+$/g, "")}/${relativePath}`
-        : buildGcsObjectName(relativePath);
+      let objectName = "";
 
       try {
+        objectName = prefixOverride
+          ? `${prefix.replace(/^\/+|\/+$/g, "")}/${relativePath}`
+          : buildGcsObjectName(relativePath, { decodeUri: false });
         const stats = await fsp.stat(fullPath);
         summary.totalBytes += stats.size;
         const localMd5 = await computeFileMd5Base64(fullPath);

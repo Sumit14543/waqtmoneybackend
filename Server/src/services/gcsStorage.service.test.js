@@ -491,6 +491,7 @@ test("migrateUploadsToGcs --backfill and --verify are idempotent, respect lockfi
   await fsp.writeFile(path.join(brandDir, "logo.png"), "brand-asset");
   await fsp.writeFile(path.join(sourceDir, "doc-a.pdf"), "%PDF-1.4\ndoc-a");
   await fsp.writeFile(path.join(sourceDir, "doc-b.jpg"), Buffer.from([0xff, 0xd8, 0xff, 0xe0]));
+  await fsp.writeFile(path.join(sourceDir, "100%_doc..final.pdf"), "%PDF-1.4\nspecial");
 
   try {
     // 1. Verify before backfill -> missing
@@ -504,11 +505,11 @@ test("migrateUploadsToGcs --backfill and --verify are idempotent, respect lockfi
       silent: true,
     });
     assert.equal(verifyBefore.complete, false);
-    assert.equal(verifyBefore.totalFiles, 2); // brand/ excluded
-    assert.equal(verifyBefore.missing, 2);
-    assert.equal(verifyBefore.failed, 2);
+    assert.equal(verifyBefore.totalFiles, 3); // brand/ excluded
+    assert.equal(verifyBefore.missing, 3);
+    assert.equal(verifyBefore.failed, 3);
 
-    // 2. Backfill -> uploads both, preserves local files
+    // 2. Backfill -> uploads all 3 including special-char filename, preserves local files
     const backfill1 = await runMigration({
       mode: "backfill",
       sourceDir,
@@ -519,7 +520,7 @@ test("migrateUploadsToGcs --backfill and --verify are idempotent, respect lockfi
       silent: true,
     });
     assert.equal(backfill1.complete, true);
-    assert.equal(backfill1.uploaded, 2);
+    assert.equal(backfill1.uploaded, 3);
     assert.equal(backfill1.failed, 0);
     assert.equal(mockBucket.objects.has("waqtmoney-website/uploads/brand/logo.png"), false);
     assert.equal(fs.existsSync(path.join(sourceDir, "doc-a.pdf")), true);
@@ -535,7 +536,7 @@ test("migrateUploadsToGcs --backfill and --verify are idempotent, respect lockfi
       silent: true,
     });
     assert.equal(backfill2.uploaded, 0);
-    assert.equal(backfill2.skippedAlreadySynced, 2);
+    assert.equal(backfill2.skippedAlreadySynced, 3);
     assert.equal(backfill2.complete, true);
 
     // 4. Verify after backfill -> complete: true, failed: 0
@@ -550,7 +551,7 @@ test("migrateUploadsToGcs --backfill and --verify are idempotent, respect lockfi
     });
     assert.equal(verifyAfter.complete, true);
     assert.equal(verifyAfter.failed, 0);
-    assert.equal(verifyAfter.verified, 2);
+    assert.equal(verifyAfter.verified, 3);
 
     // 5. Lockfile prevents concurrent execution
     const release = acquireLockFile(lockFile, { mode: "backfill" });
