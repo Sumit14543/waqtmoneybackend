@@ -1,9 +1,7 @@
 import express from "express";
 import crypto from "crypto";
-import fs from "fs";
 import multer from "multer";
 import path from "path";
-import { fileURLToPath } from "url";
 import {
   requireApplicationSession,
   requireApplicationSessionOrMatchingContact,
@@ -11,6 +9,7 @@ import {
 import { verifyAdminToken } from "../middleware/admin.middleware.js";
 import {
   applyLoan,
+  checkActiveApplication,
   createRepaymentPaymentOrder,
   getApplicationUan,
   getIfscDetails,
@@ -29,29 +28,24 @@ import {
   verifyRepaymentOtp,
   resyncAadhaarLeads,
 } from "../controllers/application.controller.js";
+import {
+  createUploadError,
+  finalizeStagedUpload,
+  finalizeStagedUploadsParallel,
+  getMulterUploadDestination,
+  isAllowedUploadMimeOrExtension,
+} from "../services/gcsStorage.service.js";
+import { drainRequestBody } from "../utils/drainRequest.js";
 
 const router = express.Router();
-const uploadDir = fileURLToPath(new URL("../../uploads/", import.meta.url));
-
-fs.mkdirSync(uploadDir, { recursive: true });
 
 const MAX_DOCUMENT_SIZE_BYTES = 10 * 1024 * 1024;
 const MAX_VIDEO_SIZE_BYTES = 50 * 1024 * 1024;
-const allowedDocumentMimeTypes = new Set([
-  "application/pdf",
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-]);
-const allowedVideoMimeTypes = new Set([
-  "video/mp4",
-  "video/mpeg",
-  "video/quicktime",
-  "video/webm",
-]);
 const mimeExtensionMap = {
   "application/pdf": ".pdf",
+  "application/x-pdf": ".pdf",
   "image/jpeg": ".jpg",
+  "image/pjpeg": ".jpg",
   "image/png": ".png",
   "image/webp": ".webp",
   "video/mp4": ".mp4",
@@ -60,15 +54,10 @@ const mimeExtensionMap = {
   "video/webm": ".webm",
 };
 
-const createUploadError = (message, statusCode = 400) => {
-  const error = new Error(message);
-  error.statusCode = statusCode;
-  return error;
-};
-
 const buildSafeUploadFilename = (file) => {
   const originalExtension = path.extname(file.originalname || "").toLowerCase();
-  const extension = mimeExtensionMap[file.mimetype] || originalExtension;
+  const mime = String(file.mimetype || "").trim().toLowerCase();
+  const extension = mimeExtensionMap[mime] || originalExtension || ".bin";
   const originalBase = path.basename(file.originalname || "upload", originalExtension);
   const safeBase = originalBase
     .replace(/[^a-zA-Z0-9_-]/g, "-")
@@ -81,7 +70,7 @@ const buildSafeUploadFilename = (file) => {
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, uploadDir);
+    cb(null, getMulterUploadDestination());
   },
   filename: (req, file, cb) => {
     cb(null, buildSafeUploadFilename(file));
@@ -95,7 +84,7 @@ const documentUpload = multer({
     files: 3,
   },
   fileFilter: (req, file, cb) => {
-    if (!allowedDocumentMimeTypes.has(file.mimetype)) {
+    if (!isAllowedUploadMimeOrExtension(file, "document")) {
       cb(createUploadError("Only PDF, JPG, PNG, or WEBP documents are allowed"));
       return;
     }
@@ -111,7 +100,7 @@ const videoUpload = multer({
     files: 1,
   },
   fileFilter: (req, file, cb) => {
-    if (!allowedVideoMimeTypes.has(file.mimetype)) {
+    if (!isAllowedUploadMimeOrExtension(file, "video")) {
       cb(createUploadError("Only MP4, MPEG, MOV, or WEBM videos are allowed"));
       return;
     }
@@ -130,6 +119,7 @@ const fallbackDocumentColumns = [
   "salary_slip_current",
 ];
 
+router.post("/check-active-application", checkActiveApplication);
 router.post("/apply", applyLoan);
 router.get("/admin/resync-aadhaar", verifyAdminToken, resyncAadhaarLeads);
 router.post("/lead", saveHeroLead);
@@ -150,47 +140,66 @@ router.put("/bank-details", requireApplicationSession, updateBankDetailsApp);
 router.put("/reference-details", requireApplicationSession, updateReferenceDetailsApp);
 
 // Selfie verification plus one optional salary slip upload
-router.post("/upload-docs", documentUpload.any(), requireApplicationSessionOrMatchingContact, (req, res, next) => {
-  const parseDocumentTypes = () => {
-    try {
-      return JSON.parse(req.body.documentTypes || "[]");
-    } catch {
-      return [];
-    }
-  };
+router.post("/upload-docs", documentUpload.any(), requireApplicationSessionOrMatchingContact, async (req, res, next) => {
+  try {
+    const parseDocumentTypes = () => {
+      try {
+        return JSON.parse(req.body.documentTypes || "[]");
+      } catch {
+        return [];
+      }
+    };
 
-  if (req.files) {
+    const files = Array.isArray(req.files) ? req.files : [];
+    if (files.length === 0) {
+      await drainRequestBody(req);
+      return res.status(400).json({
+        success: false,
+        message: "At least one document file is required",
+      });
+    }
+
+    const uploadedResults = await finalizeStagedUploadsParallel(files, { kind: "document" });
     const documentTypes = parseDocumentTypes();
 
-    req.files.forEach((file, index) => {
+    uploadedResults.forEach((uploaded, index) => {
+      const file = files[index];
       const documentType = documentTypes[index] || {};
       const columnName =
         documentColumnMap[documentType.id] ||
-        documentColumnMap[file.fieldname] ||
+        documentColumnMap[file?.fieldname] ||
         fallbackDocumentColumns[index];
 
       if (columnName) {
-        req.body[columnName] = `uploads/${file.filename}`;
+        req.body[columnName] = uploaded.relativePath;
       }
     });
-  }
 
-  delete req.body.documentTypes;
-  req.body.current_step = req.body.current_step || "documents_uploaded";
-  next();
+    delete req.body.documentTypes;
+    req.body.current_step = req.body.current_step || "documents_uploaded";
+    return next();
+  } catch (err) {
+    return next(err);
+  }
 }, updateApp);
 
-router.post("/upload-video-kyc", videoUpload.single("video"), requireApplicationSessionOrMatchingContact, (req, res, next) => {
-  if (!req.file) {
-    return res.status(400).json({
-      success: false,
-      message: "Video file is required",
-    });
-  }
+router.post("/upload-video-kyc", videoUpload.single("video"), requireApplicationSessionOrMatchingContact, async (req, res, next) => {
+  try {
+    if (!req.file) {
+      await drainRequestBody(req);
+      return res.status(400).json({
+        success: false,
+        message: "Video file is required",
+      });
+    }
 
-  req.body.video_kyc = `uploads/${req.file.filename}`;
-  req.body.current_step = "video_kyc_completed";
-  next();
+    const uploaded = await finalizeStagedUpload(req.file, { kind: "video" });
+    req.body.video_kyc = uploaded.relativePath;
+    req.body.current_step = "video_kyc_completed";
+    return next();
+  } catch (err) {
+    return next(err);
+  }
 }, updateApp);
 
 export default router;

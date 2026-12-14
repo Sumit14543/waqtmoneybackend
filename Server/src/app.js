@@ -1,7 +1,5 @@
 import express from "express";
 import cors from "cors";
-import path from "path";
-import { fileURLToPath } from "url";
 import loanRoutes from "./routes/loan.routes.js";
 import otpRoutes from "./routes/otp.routes.js";
 import applicationRoutes from "./routes/application.routes.js";
@@ -12,8 +10,11 @@ import aadhaarRoutes from "./routes/aadhaar.routes.js";
 import reactAadhaarRoutes from "./routes/reactAadhaar.routes.js";
 import locationRoutes from "./routes/location.routes.js";
 import adminRoutes from "./routes/admin.routes.js";
+import { checkActiveApplication } from "./controllers/application.controller.js";
 import blogRoutes from "./routes/blog.routes.js";
 import emailValidationRoutes from "./routes/emailValidation.routes.js";
+import { handleUploadsRequest } from "./services/gcsStorage.service.js";
+import { drainRequestBody } from "./utils/drainRequest.js";
 import {
   LOCAL_WEB_ORIGINS,
   PRODUCTION_WEB_ORIGINS,
@@ -25,9 +26,6 @@ import logger from "./utils/logger.js";
 
 const app = express();
 const isProduction = process.env.NODE_ENV === "production" || process.env.APP_ENV === "production";
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
-const uploadDir = path.resolve(__dirname, "../uploads");
 const configuredDevelopmentOrigins = [
   process.env.CLIENT_BASE_URL,
   process.env.ADMIN_BASE_URL,
@@ -118,7 +116,7 @@ if (isProduction) {
 }
 
 const rateLimitBuckets = new Map();
-const createRateLimiter = ({ name = "rl", windowMs, max, message }) => (req, res, next) => {
+const createRateLimiter = ({ name = "rl", windowMs, max, message }) => async (req, res, next) => {
   const now = Date.now();
   const identity =
     req.headers["cf-connecting-ip"] ||
@@ -147,6 +145,7 @@ const createRateLimiter = ({ name = "rl", windowMs, max, message }) => (req, res
   current.count += 1;
 
   if (current.count > max) {
+    await drainRequestBody(req);
     const retryAfterSeconds = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
     res.setHeader("Retry-After", String(retryAfterSeconds));
     return res.status(429).json({
@@ -194,8 +193,14 @@ const paymentLimiter = createRateLimiter({
 const formUploadLimiter = createRateLimiter({
   name: "formUpload",
   windowMs: 15 * 60 * 1000,
-  max: isProduction ? 15 : 300,
+  max: isProduction ? 20 : 300,
   message: "Too many requests. Please try again after a few minutes.",
+});
+const batchedUploadLimiter = createRateLimiter({
+  name: "batchedUpload",
+  windowMs: 15 * 60 * 1000,
+  max: isProduction ? 60 : 500,
+  message: "Too many document upload attempts. Please wait a couple of minutes and retry.",
 });
 const applySubmissionLimiter = createRateLimiter({
   name: "applySubmit",
@@ -230,17 +235,7 @@ app.options(/.*/, cors(corsOptions));
 app.use(generalLimiter);
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true, limit: "2mb" }));
-app.use(
-  "/uploads",
-  express.static(uploadDir, {
-    dotfiles: "deny",
-    fallthrough: false,
-    setHeaders: (res) => {
-      res.setHeader("X-Content-Type-Options", "nosniff");
-      res.setHeader("Cache-Control", "no-store");
-    },
-  }),
-);
+app.use(["/uploads", "/api/uploads"], handleUploadsRequest);
 
 app.use((req, res, next) => {
   if (!isProduction) {
@@ -334,6 +329,10 @@ app.use(
     "/aadhaar",
     "/api/react-aadhaar",
     "/react-aadhaar",
+    "/api/check-active-application",
+    "/check-active-application",
+    "/api/application/check-active-application",
+    "/application/check-active-application",
   ],
   sensitiveLimiter,
 );
@@ -364,14 +363,19 @@ app.use(
     "/application/lead",
     "/api/application/contact",
     "/application/contact",
-    "/api/application/upload-docs",
-    "/application/upload-docs",
-    "/api/application/upload-video-kyc",
-    "/application/upload-video-kyc",
     "/api/email/validate-official",
     "/email/validate-official",
   ],
   formUploadLimiter,
+);
+app.use(
+  [
+    "/api/application/upload-docs",
+    "/application/upload-docs",
+    "/api/application/upload-video-kyc",
+    "/application/upload-video-kyc",
+  ],
+  batchedUploadLimiter,
 );
 
 // Loan Application Creation Limiter (Anti-Bot / Anti-Spam)
@@ -385,6 +389,7 @@ app.use(
   applySubmissionLimiter,
 );
 
+app.post(["/api/check-active-application", "/check-active-application"], checkActiveApplication);
 app.use(["/api/loan", "/loan"], loanRoutes);
 app.use(["/api/application", "/application"], applicationRoutes);
 app.use(["/api/otp", "/otp"], otpRoutes);

@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import zlib from "zlib";
+import { writeTempGeneratedFile } from "./gcsStorage.service.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const COMPANY_ADDRESS = "H-15 BSI Business Park, H Block, Sector 63, Noida, Uttar Pradesh, India";
@@ -332,4 +333,24 @@ export const createSanctionLetterPdf = ({ application, user }) => {
   addStrokeRect(parts, 36, 36, 523, 776, "0.93 0.91 0.97");
 
   return buildPdf(parts.join("\n"), logoImage);
+};
+
+export const createAndCacheSanctionLetterPdf = async ({
+  application,
+  user,
+  syncToGcs = true,
+}) => {
+  const pdfBuffer = createSanctionLetterPdf({ application, user });
+  const appId = String(application?.application_id || application?.id || Date.now())
+    .replace(/[^a-zA-Z0-9_-]/g, "-");
+  const filename = `sanction-letter-${appId}.pdf`;
+  const cached = await writeTempGeneratedFile(filename, pdfBuffer, {
+    contentType: "application/pdf",
+    syncToGcs,
+  });
+
+  return {
+    ...cached,
+    buffer: pdfBuffer,
+  };
 };

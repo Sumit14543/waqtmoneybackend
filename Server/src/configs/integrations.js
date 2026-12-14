@@ -49,7 +49,7 @@ export const CRM_CREATE_LEAD_API_URLS = crmUrls(
 export const CRM_CREATE_LEAD_API_URL = CRM_CREATE_LEAD_API_URLS[0];
 export const CRM_ACTIVE_APPLICATION_API_URLS = crmUrls(
   process.env.CRM_ACTIVE_APPLICATION_API_URL,
-  "/api/integrations/leads/status",
+  "/api/check-active-application",
 );
 export const CRM_ACTIVE_APPLICATION_API_URL = CRM_ACTIVE_APPLICATION_API_URLS[0];
 export const CRM_STATUS_API_URLS = crmUrls(process.env.CRM_STATUS_API_URL, "/api/integrations/leads/status");

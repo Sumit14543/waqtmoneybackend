@@ -827,7 +827,7 @@ export const verifyPan = async (req, res) => {
 
     const lookup = buildApplicationLookup(applicationId);
     const [appRows] = await db.execute(
-      `SELECT id, application_id, mobile, pan_number, current_step, dob, full_name, uan_number, pan_aadhaar_masked
+      `SELECT id, application_id, mobile, email, pan_number, current_step, dob, full_name, uan_number, pan_aadhaar_masked
        FROM ${APPLICATION_TABLE}
        WHERE ${lookup.clause}
        LIMIT 1`,
@@ -858,6 +858,9 @@ export const verifyPan = async (req, res) => {
 
   try {
     await checkActiveApplicationInCRM({
+      phone: existingApp?.mobile || req.headers["x-application-mobile"] || "",
+      mobile: existingApp?.mobile || req.headers["x-application-mobile"] || "",
+      email: existingApp?.email || req.headers["x-application-email"] || "",
       pan: PAN_Number,
       sourceSystem: "waqtmoney",
       source: "waqtmoney",
@@ -1199,7 +1202,11 @@ export const verifyPan = async (req, res) => {
     });
   } catch (error) {
     logger.error("PAN API Error:", error.message);
-    return res.status(error.statusCode || 500).json({ message: error.statusCode ? error.message : "PAN verification failed" });
+    return res.status(error.statusCode || 500).json({
+      success: false,
+      ...(error?.crmResponse && typeof error.crmResponse === "object" ? error.crmResponse : {}),
+      message: error.statusCode ? error.message : "PAN verification failed",
+    });
   }
 };
 

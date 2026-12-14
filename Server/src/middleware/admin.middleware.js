@@ -1,9 +1,11 @@
 import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../configs/secrets.js";
+import { drainRequestBody } from "../utils/drainRequest.js";
 
-export const verifyAdminToken = (req, res, next) => {
+export const verifyAdminToken = async (req, res, next) => {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    await drainRequestBody(req);
     return res.status(401).json({
       success: false,
       message: "Access Denied: No Token Provided",
@@ -15,6 +17,7 @@ export const verifyAdminToken = (req, res, next) => {
   try {
     const decoded = jwt.verify(token, getJwtSecret());
     if (decoded.role !== "admin") {
+      await drainRequestBody(req);
       return res.status(403).json({
         success: false,
         message: "Forbidden: Access restricted to administrators",
@@ -24,6 +27,7 @@ export const verifyAdminToken = (req, res, next) => {
     req.admin = decoded;
     next();
   } catch (error) {
+    await drainRequestBody(req);
     return res.status(401).json({
       success: false,
       message: "Invalid or expired token",

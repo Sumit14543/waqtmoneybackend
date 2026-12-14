@@ -87,6 +87,7 @@ jobs:
             --exclude=.github \
             --exclude=.env \
             --exclude=.env.* \
+            --exclude=gcp-key*.json \
             --exclude=cache \
             --exclude=uploads \
             --exclude=uploads/ \

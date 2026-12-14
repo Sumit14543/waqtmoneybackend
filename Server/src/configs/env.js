@@ -60,3 +60,19 @@ if (process.env.NODE_ENV === "production") {
     throw new Error("Production Cashfree mode cannot use test credentials");
   }
 }
+
+const gcsEnabled = String(process.env.ENABLE_GCS_SYNC || "").trim().toLowerCase() === "true";
+if (gcsEnabled) {
+  const gcsBucket = String(process.env.GCS_BUCKET_NAME || "").trim();
+  const gcsPrefix = String(process.env.GCS_PREFIX || "waqtmoney-website/uploads")
+    .trim()
+    .replace(/^\/+|\/+$/g, "");
+
+  if (!gcsBucket) {
+    throw new Error("GCS_BUCKET_NAME must be configured when ENABLE_GCS_SYNC=true");
+  }
+
+  if (!gcsPrefix || gcsPrefix === "waqtmoney-documents/uploads" || gcsPrefix.startsWith("waqtmoney-documents/")) {
+    throw new Error(`Unsafe GCS_PREFIX "${gcsPrefix}": website uploads must use an isolated prefix and never touch CRM prefix`);
+  }
+}

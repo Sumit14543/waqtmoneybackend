@@ -961,6 +961,7 @@ export const signup = async (req, res) => {
       if (isActiveApplicationError(err)) {
         return res.status(409).json({
           success: false,
+          ...(err?.crmResponse && typeof err.crmResponse === "object" ? err.crmResponse : {}),
           message: err.message || ACTIVE_APPLICATION_MESSAGE,
         });
       }

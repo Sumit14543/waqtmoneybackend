@@ -49,6 +49,7 @@ service-account*.json
 *-service-account.json
 credentials.json
 client_secret*.json
+gcp-key*.json
 .aws/
 .azure/
 .gcloud/

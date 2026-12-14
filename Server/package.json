@@ -8,12 +8,15 @@
   "scripts": {
     "test": "node --test src/**/*.test.js",
     "admin": "node scripts/manageAdmin.js",
+    "gcs:backfill": "node scripts/migrateUploadsToGcs.js --backfill",
+    "gcs:verify": "node scripts/migrateUploadsToGcs.js --verify",
     "start": "node Server.js"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "dependencies": {
+    "@google-cloud/storage": "^9.0.0",
     "bcryptjs": "^3.0.3",
     "cors": "^2.8.6",
     "dotenv": "^17.4.2",

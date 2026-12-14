@@ -16,10 +16,10 @@ const asNumber = (...values) => Number(firstPresent(...values) ?? 0);
 const phone10 = (value) => String(value || "").replace(/\D/g, "").slice(-10);
 const onlyDigits = (value) => String(value || "").replace(/\D/g, "");
 const pad2 = (value) => String(value).padStart(2, "0");
-export const ACTIVE_APPLICATION_MESSAGE = "You have already applied for a loan.";
+export const ACTIVE_APPLICATION_MESSAGE = "Application already exists";
 
 const isActiveApplicationMessage = (value) =>
-  /already\s+(?:registered|appl(?:y|ied)|have|exist)|different\s+number|active\s+application/i.test(
+  /already\s+(?:registered|appl(?:y|ied)|have|exist)|different\s+number|active\s+application|reapply\s+after|was\s+rejected/i.test(
     String(value || "")
   );
 
@@ -404,10 +404,51 @@ const buildTestingPayload = (lead) => {
   };
 };
 
-const createActiveApplicationError = (details = {}) => {
-  const error = new Error(ACTIVE_APPLICATION_MESSAGE);
+export const extractCrmBlockPayload = (result = {}) => {
+  const body = result?.data && typeof result.data === "object" ? result.data : result || {};
+  const nested = body?.data && typeof body.data === "object" ? body.data : {};
+  const message = String(body.message || result?.message || "").trim();
+  const reason = body.reason || nested.reason || undefined;
+  const blocked = Boolean(
+    body.blocked === true ||
+    result?.blocked === true ||
+    reason === "RECENTLY_REJECTED"
+  );
+  const exists = body.exists !== undefined ? Boolean(body.exists) : true;
+  const rejectedAt = body.rejectedAt || nested.rejectedAt || undefined;
+  const reapplyAfter = body.reapplyAfter || nested.reapplyAfter || undefined;
+  const rawCooldown = body.cooldownMonths ?? nested.cooldownMonths;
+  const cooldownMonths =
+    rawCooldown !== undefined && rawCooldown !== null && rawCooldown !== ""
+      ? Number(rawCooldown)
+      : undefined;
+
+  return {
+    exists,
+    ...(blocked ? { blocked: true } : {}),
+    ...(reason ? { reason } : {}),
+    ...(rejectedAt ? { rejectedAt } : {}),
+    ...(reapplyAfter ? { reapplyAfter } : {}),
+    ...(Number.isFinite(cooldownMonths) ? { cooldownMonths } : {}),
+    message: message || ACTIVE_APPLICATION_MESSAGE,
+  };
+};
+
+const createActiveApplicationError = (details = {}, crmPayload = {}) => {
+  const resolvedMessage = String(crmPayload?.message || "").trim() || ACTIVE_APPLICATION_MESSAGE;
+  const error = new Error(resolvedMessage);
   error.statusCode = 409;
   error.details = details;
+  error.crmResponse = {
+    success: false,
+    exists: crmPayload?.exists ?? true,
+    ...(crmPayload?.blocked ? { blocked: true } : {}),
+    ...(crmPayload?.reason ? { reason: crmPayload.reason } : {}),
+    ...(crmPayload?.rejectedAt ? { rejectedAt: crmPayload.rejectedAt } : {}),
+    ...(crmPayload?.reapplyAfter ? { reapplyAfter: crmPayload.reapplyAfter } : {}),
+    ...(crmPayload?.cooldownMonths !== undefined ? { cooldownMonths: crmPayload.cooldownMonths } : {}),
+    message: resolvedMessage,
+  };
   return error;
 };
 
@@ -418,6 +459,10 @@ const isActiveApplicationResponse = (result = {}) => {
     result?.blockedDuplicate === true ||
     result?.data?.exists === true ||
     result?.exists === true ||
+    result?.data?.blocked === true ||
+    result?.blocked === true ||
+    result?.data?.reason === "RECENTLY_REJECTED" ||
+    result?.reason === "RECENTLY_REJECTED" ||
     isActiveApplicationMessage(result?.data?.message) ||
     isActiveApplicationMessage(result?.message)
   ) {
@@ -444,7 +489,10 @@ const isActiveApplicationResponse = (result = {}) => {
 
 const buildActiveApplicationPayload = (lead) => {
   const payload = buildTestingPayload(lead);
-  const aadhaar =
+  const phoneVal = payload.phone || payload.mobile || "";
+  const emailVal = payload.email || "";
+  const panVal = payload.panNumber || payload.pan_number || payload.pan || "";
+  const aadhaarVal =
     payload.aadhaarNumber ||
     payload.aadhaar_number ||
     payload.aadharNumber ||
@@ -453,12 +501,12 @@ const buildActiveApplicationPayload = (lead) => {
     payload.aadhaar_unique_id ||
     "";
 
-  return {
-    phone: payload.phone || payload.mobile || "",
-    email: payload.email || "",
-    pan: payload.panNumber || payload.pan_number || payload.pan || "",
-    aadhaar,
-  };
+  const body = {};
+  if (phoneVal) body.phone = phoneVal;
+  if (emailVal) body.email = emailVal;
+  if (panVal) body.pan = panVal;
+  if (aadhaarVal) body.aadhaar = aadhaarVal;
+  return body;
 };
 
 const CRM_ENDPOINTS = CRM_CREATE_LEAD_API_URLS.map((url, index) => ({
@@ -473,7 +521,7 @@ const CRM_ENDPOINTS = CRM_CREATE_LEAD_API_URLS.map((url, index) => ({
 const CRM_ACTIVE_APPLICATION_ENDPOINTS = CRM_ACTIVE_APPLICATION_API_URLS.map((url, index) => ({
     name: index === 0 ? "waqtmoney-active-primary" : `waqtmoney-active-fallback-${index}`,
     url,
-    method: "GET",
+    method: url.includes("/leads/status") ? "GET" : "POST",
     keyEnvs: ["INTEGRATION_API_KEYS", "INTEGRATION_API_KEY", "CRM_INTEGRATION_API_KEY", "CRM_API_KEY"],
     keyHeader: "x-integration-api-key",
     payload: buildActiveApplicationPayload,
@@ -586,6 +634,8 @@ const syncEndpoint = async (endpoint, leadData) => {
       blockedDuplicate:
         response.status === 409 ||
         data?.exists === true ||
+        data?.blocked === true ||
+        data?.reason === "RECENTLY_REJECTED" ||
         isActiveApplicationMessage(data?.message),
       data,
     };
@@ -739,7 +789,10 @@ export const checkActiveApplicationInCRM = async (leadData) => {
       results.push(result);
 
       if (isActiveApplicationResponse(result)) {
-        throw createActiveApplicationError({ crmActiveApplicationResults: results });
+        throw createActiveApplicationError(
+          { crmActiveApplicationResults: results },
+          extractCrmBlockPayload(result)
+        );
       }
 
       if (result.ok && result.data?.exists === false) {
@@ -764,8 +817,15 @@ export const submitLeadToCRM = async (leadData) => {
 
   const crmSync = await syncLeadToCRM(leadData);
 
-  if (crmSync.crmSyncResults?.some(isActiveApplicationResponse) || isActiveApplicationResponse(crmSync)) {
-    throw createActiveApplicationError({ crmSyncResults: crmSync.crmSyncResults || [] });
+  const blockingResult =
+    crmSync.crmSyncResults?.find(isActiveApplicationResponse) ||
+    (isActiveApplicationResponse(crmSync) ? crmSync : null);
+
+  if (blockingResult) {
+    throw createActiveApplicationError(
+      { crmSyncResults: crmSync.crmSyncResults || [] },
+      extractCrmBlockPayload(blockingResult)
+    );
   }
 
   const successfulResult = crmSync.crmSyncResults?.find((result) => result.ok);

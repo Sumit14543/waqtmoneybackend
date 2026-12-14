@@ -11,7 +11,7 @@ Options -Indexes
 </IfModule>
 
 <IfModule mod_authz_core.c>
-  <FilesMatch "(^\.|\.env|package(-lock)?\.json|.*\.log|.*\.pid)$">
+  <FilesMatch "(^\.|\.env|package(-lock)?\.json|gcp-key.*\.json|.*\.log|.*\.pid)$">
     Require all denied
   </FilesMatch>
 </IfModule>

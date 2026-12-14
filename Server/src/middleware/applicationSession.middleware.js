@@ -4,6 +4,7 @@ import { getAppSecret } from "../configs/secrets.js";
 import { getApplicationById } from "../services/application.service.js";
 import { parseCookies } from "../utils/cookies.js";
 import { applicationContactMatches, hasApplicationContactProof } from "../utils/applicationRecoveryPolicy.js";
+import { drainRequestBody } from "../utils/drainRequest.js";
 
 export const APPLICATION_SESSION_COOKIE = "application_session";
 const APPLICATION_SESSION_TTL_MS = Number(process.env.APPLICATION_SESSION_TTL_MS || 7 * 24 * 60 * 60 * 1000);
@@ -189,6 +190,7 @@ export const requireApplicationSession = async (req, res, next) => {
     return next();
   }
 
+  await drainRequestBody(req);
   return res.status(401).json({
     success: false,
     message: "Application session expired. Please verify OTP to continue.",
@@ -218,7 +220,10 @@ const cleanupUploadedFiles = async (req) => {
 };
 
 const rejectRecoveredSession = async (req, res, statusCode = 401) => {
-  await cleanupUploadedFiles(req);
+  await Promise.all([
+    drainRequestBody(req),
+    cleanupUploadedFiles(req),
+  ]);
   return res.status(statusCode).json({
     success: false,
     message:

@@ -1,5 +1,7 @@
+import fs from "fs/promises";
 import db from "../configs/db.js";
 import { mockBlogsSeed } from "../configs/mockBlogs.js";
+import { finalizeStagedUpload } from "../services/gcsStorage.service.js";
 
 let localBlogs = [...mockBlogsSeed.map((b, idx) => ({ id: idx + 1, ...b, status: "ACTIVE" }))];
 
@@ -106,11 +108,16 @@ export const createBlog = async (req, res) => {
     const { title, slug, category, author, excerpt, content, readTime, status } = req.body;
     
     if (!title || !slug || !excerpt || !content) {
+      if (req.file?.path) {
+        await fs.unlink(req.file.path).catch(() => null);
+      }
       return res.status(400).json({
         success: false,
         message: "Title, slug, excerpt, and content are required",
       });
     }
+
+    const uploadedImage = req.file ? await finalizeStagedUpload(req.file, { kind: "image" }) : null;
 
     const cleanSlug = slug
       .toLowerCase()
@@ -120,7 +127,7 @@ export const createBlog = async (req, res) => {
       .replace(/[^a-z0-9-]+/g, "-")
       .replace(/-+/g, "-")
       .replace(/^-|-$/g, "");
-    const image = req.file ? `/uploads/${req.file.filename}` : "/blog-assets/blog-1-personal-loan-guide.webp";
+    const image = uploadedImage ? uploadedImage.publicUrl : "/blog-assets/blog-1-personal-loan-guide.webp";
     const blogStatus = status || "ACTIVE";
     const read = readTime || `${Math.max(1, Math.ceil(content.split(/\s+/).length / 200))} Min Read`;
 
@@ -213,7 +220,8 @@ export const updateBlog = async (req, res) => {
     const { id } = req.params;
     const { title, slug, category, author, excerpt, content, readTime, status } = req.body;
 
-    const image = req.file ? `/uploads/${req.file.filename}` : undefined;
+    const uploadedImage = req.file ? await finalizeStagedUpload(req.file, { kind: "image" }) : null;
+    const image = uploadedImage ? uploadedImage.publicUrl : undefined;
     const cleanSlug = slug
       ? slug
           .toLowerCase()

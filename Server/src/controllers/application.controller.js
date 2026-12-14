@@ -80,6 +80,64 @@ export const saveContactQuery = async (req, res, next) => {
   }
 };
 
+export const checkActiveApplication = async (req, res, next) => {
+  try {
+    const body = req.body || {};
+    const phone = body.phone || body.mobile || req.headers["x-application-mobile"] || "";
+    const email = body.email || req.headers["x-application-email"] || "";
+    const pan = body.pan || body.panNumber || body.pan_number || req.headers["x-application-pan"] || "";
+    const aadhaar =
+      body.aadhaar ||
+      body.aadhaarNumber ||
+      body.aadhaar_number ||
+      body.aadharNumber ||
+      body.aadhar_number ||
+      "";
+
+    if (!phone && !email && !pan && !aadhaar) {
+      return res.status(400).json({
+        success: false,
+        exists: false,
+        message: "At least one identifier (phone, email, pan, or aadhaar) is required",
+      });
+    }
+
+    const result = await checkActiveApplicationInCRM({
+      phone,
+      mobile: phone,
+      email,
+      pan,
+      panNumber: pan,
+      aadhaarNumber: aadhaar,
+      aadhaar_number: aadhaar,
+      sourceSystem: body.sourceSystem || body.source || "waqtmoney",
+      source: body.source || "waqtmoney",
+      loanType: "payday",
+      loan_type: "payday",
+    });
+
+    return res.status(200).json({
+      exists: Boolean(result?.exists),
+      ...(result?.message ? { message: result.message } : {}),
+    });
+  } catch (err) {
+    if (err?.statusCode === 409 && err?.crmResponse) {
+      return res.status(200).json({
+        exists: true,
+        ...(err.crmResponse.blocked ? { blocked: true } : {}),
+        ...(err.crmResponse.reason ? { reason: err.crmResponse.reason } : {}),
+        ...(err.crmResponse.rejectedAt ? { rejectedAt: err.crmResponse.rejectedAt } : {}),
+        ...(err.crmResponse.reapplyAfter ? { reapplyAfter: err.crmResponse.reapplyAfter } : {}),
+        ...(err.crmResponse.cooldownMonths !== undefined
+          ? { cooldownMonths: err.crmResponse.cooldownMonths }
+          : {}),
+        message: err.crmResponse.message || err.message,
+      });
+    }
+    return next(err);
+  }
+};
+
 export const applyLoan = async (req, res, next) => {
   try {
     await checkActiveApplicationInCRM({
